@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>FSP · Car check</title>
+<style>
+  :root{--bg:#0b0b10;--card:rgba(255,255,255,.055);--line:rgba(255,255,255,.1);--text:#f6f6f8;--muted:#a3a3b2;--gold:#e5a00d;--gold2:#ffc94d;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:17px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;padding:24px clamp(16px,3vw,40px) 60px}
+  a{color:inherit}
+  .top{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+  .back{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--card);border:1px solid var(--line);text-decoration:none;font-size:22px}
+  h1{margin:0;font-size:30px;letter-spacing:-.02em}
+  h2{margin:34px 0 4px;font-size:23px;letter-spacing:-.01em}
+  .sub{color:var(--muted);margin:2px 0 18px;max-width:760px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}
+  .tile{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 18px;min-width:210px;flex:1 1 210px}
+  .k{color:var(--muted);font-size:14px} .v{font-size:19px;font-weight:700;overflow-wrap:anywhere}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  button{font:inherit;font-weight:700;font-size:19px;min-height:56px;padding:0 26px;border:0;border-radius:999px;cursor:pointer;background:linear-gradient(135deg,var(--gold2),var(--gold));color:#1d1400}
+  button.ghost{background:var(--card);color:var(--text);border:1px solid var(--line)}
+  button:disabled{opacity:.5}
+  canvas{width:min(100%,560px);background:#000;border-radius:12px;margin-top:14px;display:block}
+  canvas[hidden]{display:none}
+  #log{margin-top:14px;white-space:pre-wrap;color:#cfcfd8;font-size:15px}
+  .cars{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px;margin-top:14px}
+  .car{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px 18px 12px}
+  .car-head{display:flex;align-items:center;gap:12px}
+  .avatar{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:rgba(229,160,13,.18);color:var(--gold2);flex:none}
+  .who{flex:1;min-width:0} .who b{display:block;font-size:18px} .who span{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+  .pill{font-size:13px;font-weight:800;padding:5px 11px;border-radius:999px;white-space:nowrap}
+  .pill.ok{background:rgba(74,222,128,.14)} .pill.warn{background:rgba(251,191,36,.14)} .pill.bad{background:rgba(248,113,113,.14)}
+  .facts{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;margin:14px 0 6px}
+  .facts .v{font-size:16px}
+  .bar{height:8px;border-radius:8px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:6px}
+  .bar i{display:block;height:100%}
+  details{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+  summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600}
+  .hist{list-style:none;margin:8px 0 0;padding:0;font-size:14px}
+  .hist li{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.05);color:#d4d4dc}
+  .hist li:last-child{border-bottom:0}
+  .hist .when{color:var(--muted)}
+  .empty{color:var(--muted);background:var(--card);border:1px dashed var(--line);border-radius:18px;padding:22px;margin-top:14px}
+</style>
+</head>
+<body>
+<div class="top"><a class="back" href="/" aria-label="Back to FSP">←</a><h1>Car check</h1></div>
+<div class="sub">For you as the server owner. Every car saves a short note on its own after its first minute of playback and whenever it has to step down; they're all below.</div>
+
+<h2>Cars seen</h2>
+<div class="sub" id="carsSub">How each car is doing in FSP's car player.</div>
+<div id="cars"></div>
+
+<h2>This car</h2>
+<div class="sub">Run it in Park. Plays 15 s of H.264 at 720p, then 480p, and shows what this car keeps up with.</div>
+<div class="row">
+  <div class="tile"><div class="k">Graphics</div><div class="v" id="gpu">…</div></div>
+  <div class="tile"><div class="k">Default quality</div><div class="v" id="tier">…</div></div>
+  <div class="tile"><div class="k">H.264 decoder</div><div class="v" id="dec">…</div></div>
+</div>
+<button id="go" disabled>Start the check</button>
+<canvas id="c" hidden></canvas>
+<div id="log"></div>
+
+<script src="/jsmpeg.min.js"></script>
+<script src="/h264.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  // ---------- Cars seen ----------
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function ago(iso) {
+    var t = Date.parse(iso); if (!t) return '';
+    var m = Math.round((Date.now() - t) / 60000);
+    if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
+    var h = Math.round(m / 60); if (h < 24) return h + ' h ago';
+    var d = new Date(t); return MONTHS[d.getMonth()] + ' ' + d.getDate();
+  }
+  // "ANGLE (Intel, Mesa Intel(R) HD Graphics 505 (APL 3), OpenGL 4.6)" -> "Intel HD Graphics 505"
+  function chip(gpu) {
+    var g = String(gpu || 'Unknown').replace(/\((TM|R)\)/g, '');
+    var m = /^ANGLE \((.*)\)$/.exec(g);
+    if (m) {
+      var parts = [], depth = 0, cur = '';
+      for (var i = 0; i < m[1].length; i++) { // split on top-level commas only
+        var ch = m[1][i];
+        if (ch === '(') depth++; if (ch === ')') depth--;
+        if (ch === ',' && !depth) { parts.push(cur); cur = ''; } else cur += ch;
+      }
+      parts.push(cur);
+      g = (parts[1] || parts[0]).trim().replace(/\s*\(.*$/, ''); // drop driver details in brackets
+    }
+    return g.replace(/^Mesa /, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  }
+  function kindOfCar(gpu) {
+    if (/AMD|Radeon/i.test(gpu)) return 'Newer car (Ryzen)';
+    if (/Intel/i.test(gpu)) return 'Older car (Intel Atom)';
+    if (/SwiftShader/i.test(gpu)) return 'Test browser (no GPU)';
+    return 'Unknown car';
+  }
+  function decoderName(n) {
+    if (n.kind === 'car-check') return n.verdict === 'mpeg1' ? 'Too slow for H.264' : 'H.264 ' + n.verdict;
+    var dec = n.decoder === 'webcodecs' ? 'hardware' : n.decoder === 'wasm' ? 'WebAssembly' : 'MPEG-1';
+    return (n.codec === 'h264' ? 'H.264 ' : 'MPEG-1 ') + (n.quality ? n.quality + 'p' : '') + (n.codec === 'h264' ? ' · ' + dec : '');
+  }
+  // Frame rate it managed, against what it needed.
+  function fpsOf(n) {
+    if (n.kind === 'car-check') { var r = (n.runs || [])[0] || {}; return { got: r.fps || 0, need: 24 }; }
+    return { got: n.fps || 0, need: n.sourceFps || 24 };
+  }
+  function status(notes) {
+    var latest = notes[0];
+    var stepped = notes.some(function (n) { return n.why === 'stepped down'; });
+    var f = fpsOf(latest), ratio = f.need ? f.got / f.need : 0;
+    if (latest.kind === 'car-check' && latest.verdict === 'mpeg1') return ['bad', 'Struggling'];
+    if (ratio < 0.8) return ['bad', 'Struggling'];
+    if (stepped || latest.codec === 'mpeg1') return ['warn', 'Stepped down'];
+    if (ratio < 0.95) return ['warn', 'Mostly keeping up'];
+    return ['ok', 'Keeping up'];
+  }
+
+  function renderCars(notes) {
+    var box = $('cars');
+    box.textContent = '';
+    if (!notes.length) {
+      box.appendChild(el('div', 'empty', 'No notes yet. Each car saves one after its first minute of playback in FSP.'));
+      return;
+    }
+    // A car = one person on one graphics chip.
+    var cars = {}, order = [];
+    notes.forEach(function (n) {
+      var key = (n.user || '?') + '|' + chip(n.gpu);
+      if (!cars[key]) { cars[key] = []; order.push(key); }
+      cars[key].push(n);
+    });
+    $('carsSub').textContent = order.length + ' car' + (order.length === 1 ? '' : 's') + ', ' + notes.length + ' note' + (notes.length === 1 ? '' : 's') + '. Newest first.';
+    var grid = el('div', 'cars');
+    order.forEach(function (key) {
+      var list = cars[key], latest = list[0], st = status(list), f = fpsOf(latest);
+      var card = el('div', 'car');
+      var head = el('div', 'car-head');
+      head.appendChild(el('div', 'avatar', String(latest.user || '?').charAt(0).toUpperCase()));
+      var who = el('div', 'who');
+      who.appendChild(el('b', null, latest.user || 'Someone'));
+      who.appendChild(el('span', null, kindOfCar(latest.gpu) + ' · ' + chip(latest.gpu)));
+      head.appendChild(who);
+      head.appendChild(el('span', 'pill ' + st[0] + ' ' + st[0], st[1]));
+      card.appendChild(head);
+
+      var facts = el('div', 'facts');
+      function fact(k, v, cls) { var d = el('div'); d.appendChild(el('div', 'k', k)); d.appendChild(el('div', 'v' + (cls ? ' ' + cls : ''), v)); facts.appendChild(d); return d; }
+      fact('Playing as', decoderName(latest));
+      var fr = fact('Frame rate', f.got + ' of ' + f.need + ' fps', st[0]);
+      var bar = el('div', 'bar'), fill = el('i');
+      fill.style.width = Math.min(100, f.need ? (100 * f.got) / f.need : 0) + '%';
+      fill.style.background = st[0] === 'ok' ? 'var(--ok)' : st[0] === 'warn' ? 'var(--warn)' : 'var(--bad)';
+      bar.appendChild(fill); fr.appendChild(bar);
+      // Sound comes from the latest playback note (a car check plays without sound).
+      var played = list.filter(function (n) { return n.kind === 'car-note'; })[0];
+      var soundOk = played && (played.sound === 'running' || played.sound === 'playing');
+      fact('Sound', !played ? 'Not known yet' : soundOk ? 'Playing' : 'Not playing (' + (played.sound || '?') + ')', !played ? '' : soundOk ? 'ok' : 'bad');
+      fact('Last seen', ago(latest.at) + (latest.title ? ' · ' + latest.title : ''));
+      card.appendChild(facts);
+
+      var det = el('details'), sum = el('summary', null, 'History (' + list.length + ')');
+      det.appendChild(sum);
+      var ul = el('ul', 'hist');
+      list.forEach(function (n) {
+        var li = el('li');
+        li.appendChild(el('span', 'when', ago(n.at) + ' · '));
+        var what = n.kind === 'car-check' ? 'Car check: ' + (n.runs || []).map(function (r) { return r.q + 'p ' + r.fps + ' fps' + (r.fellBehind ? ' (fell behind)' : ''); }).join(', ')
+          : (n.why === 'stepped down' ? 'Stepped down from ' : 'Played ') + decoderName(n) + ', ' + fpsOf(n).got + ' fps' + (n.title ? ' · ' + n.title : '');
+        li.appendChild(document.createTextNode(what));
+        ul.appendChild(li);
+      });
+      det.appendChild(ul);
+      card.appendChild(det);
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+    var again = el('button', 'ghost', 'Refresh');
+    again.style.marginTop = '14px';
+    again.onclick = loadCars;
+    box.appendChild(again);
+  }
+  function loadCars() {
+    fetch('/api/admin/car-notes', { credentials: 'same-origin' }).then(function (r) { return r.json(); })
+      .then(renderCars, function () { $('cars').textContent = "Couldn't load the notes."; });
+  }
+  loadCars();
+
+  // ---------- This car ----------
+  var report = { ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, ts: new Date().toISOString(), runs: [] };
+  var log = function (s) { $('log').textContent += s + '\n'; };
+  try {
+    var gl = document.createElement('canvas').getContext('webgl');
+    var ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    report.gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+  } catch (e) { report.gpu = 'no WebGL'; }
+  report.tier = H264.carTier();
+  $('gpu').textContent = chip(report.gpu);
+  $('tier').textContent = report.tier === 'new' ? '720p (newer car)' : report.tier === 'old' ? '480p (older car)' : '480p (unknown car)';
+
+  var backend = null;
+  H264.support().then(function (s) {
+    report.webcodecs = s.webcodecs; report.wasm = s.wasm;
+    backend = s.webcodecs ? 'webcodecs' : s.wasm ? 'wasm' : null;
+    $('dec').innerHTML = s.webcodecs ? '<span class="ok">Hardware (WebCodecs)</span>' : s.wasm ? '<span class="warn">WebAssembly</span>' : '<span class="bad">None (MPEG-1 only)</span>';
+    $('go').disabled = !backend;
+  });
+
+  // Something to play: the first title in Continue Watching (or the first home row).
+  function pickTitle() {
+    return fetch('/api/continue').then(function (r) { return r.json(); }).then(function (list) {
+      if (list && list.length) return list[0];
+      return fetch('/api/home').then(function (r) { return r.json(); }).then(function (h) { return h.hubs[0].items[0]; });
+    });
+  }
+
+  function run(item, q) {
+    return new Promise(function (resolve) {
+      var canvas = document.createElement('canvas');
+      $('c').replaceWith(canvas); canvas.id = 'c';
+      var frames = 0, behind = 0, first = 0;
+      var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host +
+        '/ws/video?id=' + item.id + '&q=' + q + '&codec=h264&offset=' + Math.floor((item.viewOffset || 600000) / 1000);
+      var p = H264.createPlayer(url, {
+        canvas: canvas, audio: false, pauseWhenHidden: false, reconnectInterval: 0, fps: 24, backend: backend,
+        onBehind: function () { behind++; },
+        onVideoDecode: function () { frames++; if (!first) first = Date.now(); },
+      });
+      setTimeout(function () {
+        var secs = first ? (Date.now() - first) / 1000 : 0;
+        try { p.destroy(); } catch (e) { /* gone */ }
+        var r = { q: q, backend: backend, fps: +(secs ? frames / secs : 0).toFixed(1), fellBehind: behind };
+        report.runs.push(r);
+        resolve(r);
+      }, 15000);
+    });
+  }
+
+  $('go').onclick = function () {
+    $('go').disabled = true;
+    $('log').textContent = '';
+    log('Finding a title to play…');
+    pickTitle().then(function (item) {
+      log('Playing "' + item.title + '" at 720p for 15 s…');
+      return run(item, 720).then(function (a) {
+        log('  720p: ' + a.fps + ' fps decoded' + (a.fellBehind ? ', fell behind ' + a.fellBehind + '×' : ', kept up'));
+        log('Now 480p for 15 s…');
+        return run(item, 480);
+      }).then(function (b) {
+        log('  480p: ' + b.fps + ' fps decoded' + (b.fellBehind ? ', fell behind ' + b.fellBehind + '×' : ', kept up'));
+        var ok720 = report.runs[0].fellBehind === 0 && report.runs[0].fps >= 22;
+        var ok480 = report.runs[1].fellBehind === 0 && report.runs[1].fps >= 22;
+        report.verdict = ok720 ? '720p' : ok480 ? '480p' : 'mpeg1';
+        log('\nThis car: ' + (ok720 ? 'H.264 at 720p ✓' : ok480 ? 'H.264 at 480p ✓ (720p too heavy)' : 'too slow for H.264, so it will use MPEG-1'));
+        report.kind = 'car-check';
+        return fetch('/api/probe-report', { method: 'POST', body: JSON.stringify(report) });
+      });
+    }).then(function () { log('Saved.'); loadCars(); }, function (e) { log('Something went wrong: ' + e.message); });
+  };
+})();
+</script>
+</body>
+</html>

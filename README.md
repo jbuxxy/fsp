@@ -1,0 +1,194 @@
+<p align="center">
+  <img src="public/og.png" alt="FSP · Front Seat Plex: Why should backseaters have all the fun?" width="720">
+</p>
+
+# FSP · Front Seat Plex
+
+**Your Plex library in the Tesla browser, even after the car shifts out of Park.**
+
+The Tesla browser pauses every `<video>` element once the car is in Drive. FSP never uses one in the car. It streams your Plex titles as video drawn on a `<canvas>`, with the sound played through Web Audio. Neither of those is a media element, so Drive mode leaves them alone. On phones, tablets and computers it plays Plex's own stream in a normal video player.
+
+It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-video-drive), which worked out the canvas technique for Twitch. FSP replaces Twitch with your own Plex server and adds Plex sign-in, a full library browser, and hardware encoding on an Intel iGPU.
+
+> [!WARNING]
+> **Watching video while driving is dangerous and illegal in most places.** It takes your eyes and attention off the road, and it can get you, your passengers or other people killed. **Never watch while you are driving.**
+>
+> FSP is a personal project and a technical exercise in what the car's browser can do. It is meant for watching **while parked or charging**, and for **passengers** (on the rear screen, or in the front seat when someone else is driving). You are responsible for obeying the law and for how you use it. The authors accept no responsibility for misuse, injury, damage or fines.
+>
+> FSP is not affiliated with, endorsed by or supported by Tesla, Inc. or Plex, Inc.
+
+## Features
+
+- **Plays in the car's browser in Park and in Drive.** Video goes to a `<canvas>` (JSMpeg) and sound to Web Audio, the two parts of the browser Drive mode doesn't pause.
+- **Your Plex, your sharing.** Sign in with Plex. The server's owner claims FSP on the first sign-in, and after that anyone the Plex server is shared with can sign in. Each person sees only the libraries shared with them.
+- **Plex's own home screen.** Recently Added, Continue Watching and the other rows come from Plex, with search, library browsing, posters, episodes and Up Next.
+- **Light on the server.** On an Intel iGPU, FSP decodes and re-encodes to H.264 entirely on the GPU: about 7% of one CPU core per car, sound included. A 4K title plays from its 1080p copy in another library when there is one.
+- **Made for the car's screen.** Big buttons and a code sign-in (enter it at plex.tv/link on your phone). Quality is picked per car: 720p on newer cars, 480p on older ones, stepping down by itself if the car falls behind.
+- **Phones and computers too.** Plex's own stream in a regular player, "Original" quality up to 1080p, with a bitrate cap for viewers outside your network.
+- **Shows up in Plex and Tautulli** as "FSP · Tesla", "FSP · iPhone" and so on, with progress and watched status kept in sync.
+- **Watch Party in the car** with [Frunk](https://github.com/jbuxxy/frunk) (optional): one shared stream per party, however many cars join.
+
+## How it works
+
+```
+                                   ┌───────────────── FSP (Node.js) ─────────────────┐
+  Plex Media Server ──── file ────►│ ffmpeg: iGPU decode → scale → H.264 encode      │
+  (your library)                   │         + MP2 sound, in one MPEG-TS stream      │
+                                   └───────────────────────┬─────────────────────────┘
+                                                           │ WebSocket
+                                   ┌───────────────────────▼─────────────────────────┐
+                                   │ Tesla browser                                   │
+                                   │   JSMpeg + h264.js → <canvas>  (picture)        │
+                                   │   JSMpeg MP2 decoder → Web Audio  (sound)       │
+                                   └─────────────────────────────────────────────────┘
+```
+
+- **One stream for picture and sound.** The MPEG-TS carries both. JSMpeg splits them, draws the picture on a canvas, plays the sound through Web Audio, and keeps the two in step. Drive mode only pauses media *elements*, and neither of these is one.
+- **H.264 for the car.** Constrained baseline from the iGPU's low-power encoder, a keyframe every second, sizes in multiples of 16. In the car, `public/h264.js` decodes it with WebCodecs (the car's hardware decoder) when the browser has it, and otherwise with [tinyh264](https://github.com/udevbe/tinyh264) (WebAssembly, in a worker).
+- **MPEG-1 as the fallback**, for a server without a working iGPU encoder (FSP test-encodes a few frames at startup to find out) or a car that can't keep up with H.264. MPEG-1 is encoded on the CPU, so each MPEG-1 stream costs about six H.264 ones.
+- **Everywhere else**, Plex's own HLS plays in a normal `<video>` through FSP. Plex sends the file as-is when the device can play it, or transcodes it.
+
+### Server load
+
+Measured on an Intel N150 mini PC (Alder Lake-N iGPU), 720p H.264 streams, with a Plex hardware transcode running alongside:
+
+| Streams | Kept real time | FSP CPU |
+|---|---|---|
+| 2 | 2/2 | 20% of one core |
+| 6 | 6/6 | 48% |
+| 8 | 8/8 | 70% |
+| 10 | 7/10 (the iGPU driver refuses new jobs) | 63% |
+
+`MAX_STREAMS` sets the limit (counted in H.264 streams; an MPEG-1 stream counts as 6). A Watch Party counts once, however many cars are in it.
+
+## Requirements
+
+- A **Plex Media Server** you own, and its URL as seen from FSP (`http://127.0.0.1:32400` when both run on the same host).
+- **Docker** (or Node.js 20+ with ffmpeg).
+- **HTTPS.** The car's browser only opens WebSockets on secure pages, so FSP needs to sit behind a reverse proxy with a certificate (nginx, Caddy, Traefik, Nginx Proxy Manager…), with WebSockets allowed.
+- **Recommended: an Intel iGPU** (VA-API, `/dev/dri`) for H.264. Without one, every car stream is MPEG-1 and costs much more CPU.
+
+## Quick start
+
+1. Clone the repo and create a data folder:
+
+   ```bash
+   git clone https://github.com/jbuxxy/fsp.git
+   cd fsp
+   mkdir -p data
+   ```
+
+2. Create `docker-compose.yml` next to it (adjust the render group ID; `getent group render` shows it):
+
+   ```yaml
+   services:
+     fsp:
+       build: .
+       container_name: fsp
+       restart: unless-stopped
+       network_mode: host            # reach Plex at 127.0.0.1:32400; FSP listens on :8742
+       user: "1000:1000"
+       group_add:
+         - "992"                     # your host's render group, for the iGPU
+       devices:
+         - /dev/dri:/dev/dri
+       environment:
+         PLEX_URL: http://127.0.0.1:32400
+         HWACCEL: vaapi              # leave empty for no iGPU
+         MAX_STREAMS: 6
+         TZ: America/Denver
+       volumes:
+         - ./data:/data              # the claim and sessions (they hold Plex tokens)
+   ```
+
+3. Start it:
+
+   ```bash
+   docker compose up -d --build
+   docker logs fsp    # "iGPU H.264 encoding works…" when VA-API is set up right
+   ```
+
+4. Point your reverse proxy at `http://<host>:8742`, with WebSockets on, buffering off and long timeouts. For nginx:
+
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:8742;
+       proxy_http_version 1.1;
+       proxy_set_header Upgrade $http_upgrade;
+       proxy_set_header Connection "upgrade";
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_buffering off;
+       proxy_read_timeout 3600s;
+   }
+   ```
+
+5. Open your FSP address and **sign in with the Plex account that owns the server**. That claims it. Then share the address with the people your Plex server is shared with.
+
+In the car, open the address in the browser. The car signs in with a code you enter at **plex.tv/link** on your phone. Add it as a favourite for next time.
+
+### Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `PLEX_URL` | `http://127.0.0.1:32400` | The Plex server to claim and stream from |
+| `HWACCEL` | *(empty)* | `vaapi` to decode and encode on an Intel iGPU |
+| `VAAPI_DEVICE` | `/dev/dri/renderD128` | |
+| `MAX_STREAMS` | `3` | Canvas streams at once, in H.264 units (MPEG-1 counts 6; the first stream always fits) |
+| `REMOTE_MAX_KBPS` | `8000` | Bitrate cap for viewers outside your network (match Plex's remote streaming limit) |
+| `PORT` | `8742` | |
+| `PUBLIC_URL` | *(from the request)* | FSP's public address, if the proxy doesn't pass the right host |
+| `TRUST_PROXY` | `loopback, uniquelocal` | Which proxies' `X-Forwarded-*` headers to trust |
+| `PARTNER_SECRET` | *(empty)* | Shared secret for [Frunk](https://github.com/jbuxxy/frunk) Watch Party; empty turns the partner API off |
+| `DATA_DIR` | `/data` | Where the claim and sessions are kept (files are written 0600) |
+
+## Access
+
+- **Claim.** The first sign-in by the account that **owns** the Plex server claims FSP. Nobody else can claim it.
+- **Who gets in.** After that, anyone the Plex server is shared with. Access is checked against plex.tv again every day, so removing a share in Plex also removes them from FSP.
+- **What they see.** Everyone browses and streams with their own Plex access, so they only see what you share with them.
+- **Reset.** Stop FSP and delete `data/state.json` to claim again, or `data/sessions.json` to sign everyone out.
+
+## In the car
+
+- **Quality** is per car: 720p on newer cars (AMD Ryzen) and 480p on older ones (Intel Atom). A car that falls behind steps down by itself, from 720p to 480p, then to MPEG-1. Picking a quality by hand tries H.264 again.
+- **Car notes.** After a car's first minute of playback, and whenever it steps down, FSP saves a short note: the car's GPU, decoder, quality, frame rate and sound. The server's owner can see them, plus an on-demand check of what a car can play, at `/probe/decode.html` (everyone else gets a 404).
+- **On a computer**, `?player=canvas` forces the car's player and `?h264=wasm` or `?h264=webcodecs` forces a decoder, for testing.
+
+## Watch Party with Frunk
+
+[Frunk](https://github.com/jbuxxy/frunk) is a home screen for the Tesla browser with Watch Party. With `PARTNER_SECRET` set on both, a Plex party plays in the cars through FSP:
+
+- **One stream per party.** One encode per stretch of the party (a pause or seek starts the next), shared by every car in it.
+- **Joining.** Cars join at the last keyframe, within a second of everyone else.
+- **Server to server only.** The partner API takes the shared secret and refuses anything that came through the reverse proxy, so it only answers on your network.
+
+## Development
+
+```bash
+npm install
+npm start      # PLEX_URL=… npm start
+npm test
+```
+
+The tests run FSP against a stand-in Plex and plex.tv (`test/helpers.js`) and a stand-in `ffmpeg` (`test/bin/ffmpeg`) that streams video packets and can fail like a broken iGPU, so they need no Plex server, GPU or ffmpeg.
+
+`docker logs fsp` shows each stream with its codec and whether it's decoding on the iGPU (`vaapi`) or the CPU (`software`).
+
+## Credits
+
+- [tesla-video-drive](https://github.com/madpowah/tesla-video-drive) by madpowah (MIT): the canvas approach, and the browser probe at `/probe/`.
+- [JSMpeg](https://github.com/phoboslab/jsmpeg) by Dominic Szablewski, packaged as [@cycjimmy/jsmpeg-player](https://github.com/cycjimmy/jsmpeg-player) (MIT).
+- [tinyh264](https://github.com/udevbe/tinyh264) by Erik De Rijcke, from h264bsd by Sam Leitch (Apache-2.0).
+- [hls.js](https://github.com/video-dev/hls.js) (Apache-2.0).
+
+Plex is a trademark of Plex, Inc. Tesla is a trademark of Tesla, Inc. This project is not affiliated with either.
+
+## License
+
+[MIT](LICENSE). Bundled libraries keep their own licenses (see above and `public/vendor`).
+
+---
+
+**One more time: don't watch while you drive.** Park, charge, or hand it to a passenger. 🚗

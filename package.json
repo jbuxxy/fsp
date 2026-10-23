@@ -1,0 +1,31 @@
+{
+  "name": "fsp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Your Plex library in the Tesla browser, even while the car is in Drive (for parked and passenger use). Based on madpowah/tesla-video-drive.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  },
+  "license": "MIT",
+  "keywords": [
+    "plex",
+    "tesla",
+    "jsmpeg",
+    "h264",
+    "vaapi",
+    "canvas"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jbuxxy/fsp.git"
+  }
+}

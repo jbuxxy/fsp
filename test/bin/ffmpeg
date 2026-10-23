@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+// A stand-in ffmpeg for the tests, first on the PATH. It notes its arguments (one JSON
+// line each in FAKE_FFMPEG_LOG), fails at once when an argument contains one of the
+// comma-separated FAKE_FFMPEG_FAIL strings (a broken iGPU), passes the startup probe
+// (-f null), and otherwise streams TS packets at 24 frames a second until stopped.
+const fs = require('fs');
+const path = require('path');
+const { frame, FPS } = require(path.join(__dirname, '..', 'ts.js'));
+
+const args = process.argv.slice(2);
+if (process.env.FAKE_FFMPEG_LOG) fs.appendFileSync(process.env.FAKE_FFMPEG_LOG, JSON.stringify(args) + '\n');
+const fail = (process.env.FAKE_FFMPEG_FAIL || '').split(',').filter(Boolean);
+if (fail.some((f) => args.some((a) => a.includes(f)))) {
+  process.stderr.write(`fake ffmpeg: no ${fail.join(', ')} here\n`);
+  process.exit(1);
+}
+if (args.includes('null')) process.exit(0);
+
+process.stdout.on('error', () => process.exit(0)); // the reader went away
+let n = 0;
+const tick = setInterval(() => process.stdout.write(frame(n++)), 1000 / FPS);
+const stop = () => { clearInterval(tick); process.exit(0); };
+process.on('SIGTERM', stop);
+setTimeout(stop, 60000).unref();

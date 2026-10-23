@@ -1,0 +1,159 @@
+// Test helpers: a stand-in Plex (server and plex.tv), and FSP started against it with
+// the stand-in ffmpeg (test/bin) first on the PATH.
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const MACHINE = 'machine-1';
+const SECRET = 's3cret';
+
+// The library: Movies, a "4K Movies" copy of it, and a show with two seasons.
+function media(height, codec = 'h264') {
+  return [{
+    height, width: Math.round((height * 16) / 9), videoCodec: codec,
+    Part: [{ key: `/library/parts/${height}/file.mkv`, Stream: [{ streamType: 1, codec, frameRate: '23.976' }, { streamType: 2, index: 1, selected: true }] }],
+  }];
+}
+const ITEMS = {
+  10: { ratingKey: '10', type: 'movie', title: 'Arrival', guid: 'plex://movie/a', librarySectionID: 1, duration: 6000000, Media: media(1080) },
+  11: { ratingKey: '11', type: 'movie', title: 'Brave', guid: 'plex://movie/b', librarySectionID: 1, duration: 5000000, Media: media(720) },
+  20: { ratingKey: '20', type: 'movie', title: 'Arrival', guid: 'plex://movie/a', librarySectionID: 2, duration: 6000000, Media: media(2160, 'hevc') },
+  30: { ratingKey: '30', type: 'show', title: 'Bluey', guid: 'plex://show/s', librarySectionID: 3 },
+  31: { ratingKey: '31', type: 'season', title: 'Season 1', index: 1, parentRatingKey: '30' },
+  32: { ratingKey: '32', type: 'season', title: 'Season 2', index: 2, parentRatingKey: '30' },
+  41: { ratingKey: '41', type: 'episode', title: 'Magic Xylophone', index: 1, parentIndex: 1, parentRatingKey: '31', grandparentRatingKey: '30', Media: media(1080) },
+  42: { ratingKey: '42', type: 'episode', title: 'Hospital', index: 2, parentIndex: 1, parentRatingKey: '31', grandparentRatingKey: '30', Media: media(1080) },
+  43: { ratingKey: '43', type: 'episode', title: 'Dance Mode', index: 1, parentIndex: 2, parentRatingKey: '32', grandparentRatingKey: '30', Media: media(1080) },
+};
+const CHILDREN = { 30: ['31', '32'], 31: ['41', '42'], 32: ['43'] };
+const SECTIONS = { 1: ['10', '11'], 2: ['20'], 3: ['30'] };
+
+// people: plex.tv token -> { id, username, owned, shared }; plex.next: the token the
+// next PIN check returns. plex.hits counts requests by path; plex.delay slows the
+// metadata lookups (to make starts overlap).
+async function fakePlex() {
+  const plex = {
+    hits: {},
+    delay: 0,
+    next: null,
+    people: {
+      'owner-tv': { id: 1, username: 'owner', owned: true, shared: true },
+      'friend-tv': { id: 2, username: 'friend', owned: false, shared: true },
+      'stranger-tv': { id: 3, username: 'stranger', owned: false, shared: false },
+    },
+  };
+  const server = http.createServer(async (req, res) => {
+    const { pathname, searchParams } = new URL(req.url, 'http://x');
+    plex.hits[pathname] = (plex.hits[pathname] || 0) + 1;
+    const json = (body) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    const list = (ids) => json({ MediaContainer: { size: ids.length, Metadata: ids.map((id) => ITEMS[id]) } });
+    // plex.tv
+    if (pathname === '/tv/api/v2/pins' && req.method === 'POST') return json({ id: 7, code: 'WXYZ' });
+    if (pathname === '/tv/api/v2/pins/7') return json({ id: 7, authToken: plex.next });
+    const who = plex.people[req.headers['x-plex-token']];
+    if (pathname === '/tv/api/v2/user') return who ? json({ id: who.id, uuid: `u${who.id}`, username: who.username }) : res.writeHead(401).end();
+    if (pathname === '/tv/api/v2/resources') {
+      if (!who) return res.writeHead(401).end();
+      return json(who.shared ? [{ clientIdentifier: MACHINE, provides: 'server', owned: who.owned, accessToken: `server-${who.username}` }] : []);
+    }
+    // the Plex server
+    if (pathname === '/identity') return json({ MediaContainer: { machineIdentifier: MACHINE } });
+    if (!String(req.headers['x-plex-token'] || '').startsWith('server-')) return res.writeHead(401).end();
+    if (plex.delay && pathname.startsWith('/library/metadata/')) await new Promise((r) => setTimeout(r, plex.delay));
+    if (pathname === '/library/sections') {
+      return json({ MediaContainer: { Directory: [{ key: '1', type: 'movie', title: 'Movies' }, { key: '2', type: 'movie', title: '4K Movies' }, { key: '3', type: 'show', title: 'TV Shows' }] } });
+    }
+    let m;
+    if ((m = /^\/library\/sections\/(\d+)\/all$/.exec(pathname))) return list(SECTIONS[m[1]] || []);
+    if ((m = /^\/library\/metadata\/(\d+)\/children$/.exec(pathname))) return list(CHILDREN[m[1]] || []);
+    if ((m = /^\/library\/metadata\/(\d+)$/.exec(pathname))) return ITEMS[m[1]] ? list([m[1]]) : res.writeHead(404).end();
+    if (pathname === '/library/all') return list(Object.keys(ITEMS).filter((id) => ITEMS[id].guid === searchParams.get('guid')));
+    if (pathname === '/:/timeline' || pathname === '/:/scrobble') return res.writeHead(200).end();
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  server.unref();
+  plex.url = `http://127.0.0.1:${server.address().port}`;
+  plex.close = () => new Promise((r) => { server.closeAllConnections(); server.close(r); });
+  return plex;
+}
+
+// FSP against plex. claimed: start as already claimed by the owner. sessions: name ->
+// plex.tv person, signed in already (their cookie in srv.cookie[name]).
+async function startFsp(plex, { env = {}, claimed = true, sessions = ['owner', 'friend'] } = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fsp-test-'));
+  const log = path.join(dataDir, 'ffmpeg.log');
+  const cookie = {};
+  if (claimed) {
+    fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({ clientId: 'fsp-test', owner: { id: 1, username: 'owner' }, machineId: MACHINE }));
+    const s = {};
+    for (const name of sessions) {
+      const p = Object.values(plex.people).find((x) => x.username === name);
+      const sid = `sid-${name}-0123456789abcdef`;
+      s[sid] = { userId: p.id, username: name, isOwner: p.owned, authToken: `${name}-tv`, serverToken: `server-${name}`, created: Date.now(), checked: Date.now(), exp: Date.now() + 86400000 * 30 };
+      cookie[name] = `pd_sid=${sid}`;
+    }
+    fs.writeFileSync(path.join(dataDir, 'sessions.json'), JSON.stringify(s));
+  }
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
+    env: {
+      PATH: `${path.join(__dirname, 'bin')}:${process.env.PATH}`,
+      PORT: '0', HOST: '127.0.0.1', DATA_DIR: dataDir,
+      PLEX_URL: plex.url, PLEX_TV_URL: `${plex.url}/tv`,
+      PARTNER_SECRET: SECRET, HWACCEL: 'vaapi', MAX_STREAMS: '6',
+      FAKE_FFMPEG_LOG: log,
+      ...env,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const kill = () => child.kill();
+  process.once('exit', kill);
+  let out = '';
+  const port = await new Promise((resolve, reject) => {
+    const on = (d) => {
+      out += d;
+      const m = /FSP listening on http:\/\/[\d.]+:(\d+)/.exec(out);
+      if (m) resolve(Number(m[1]));
+    };
+    child.stdout.on('data', on);
+    child.stderr.on('data', on);
+    child.on('exit', (code) => reject(new Error(`FSP exited (${code}):\n${out}`)));
+    setTimeout(() => reject(new Error(`FSP didn't start:\n${out}`)), 15000).unref();
+  });
+  const base = `http://127.0.0.1:${port}`;
+  return {
+    base, port, dataDir, cookie,
+    get log() { return out; },
+    // ffmpeg runs so far, as argument lists (the startup probe included)
+    ffmpeg: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
+    stop: () => new Promise((r) => {
+      process.off('exit', kill);
+      if (child.exitCode !== null) return r();
+      child.once('exit', r);
+      child.kill();
+    }),
+  };
+}
+
+// The partner API's headers: the secret and a party host's Plex key.
+const partner = (token = 'server-owner', extra = {}) => ({ authorization: `Bearer ${SECRET}`, 'x-plex-token': token, ...extra });
+
+// Reads a streaming response for a while (or n bytes), then lets it go.
+async function readFor(res, { ms = 600, bytes = Infinity } = {}) {
+  const reader = res.body.getReader();
+  let got = 0;
+  const until = Date.now() + ms;
+  while (Date.now() < until && got < bytes) {
+    const r = await Promise.race([reader.read(), new Promise((ok) => setTimeout(() => ok({ wait: true }), until - Date.now()))]);
+    if (r.done) break;
+    if (r.value) got += r.value.length;
+  }
+  await reader.cancel().catch(() => {});
+  return got;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+module.exports = { fakePlex, startFsp, partner, readFor, sleep, ITEMS, MACHINE, SECRET };

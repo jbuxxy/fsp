@@ -1,0 +1,394 @@
+// ffmpeg pipelines: a Plex part → H.264 (iGPU) or MPEG-1 video with MP2 sound in one
+// MPEG-TS, over a WebSocket to the player or into a shared Watch Party stream
+// (broadcast.js). JSMpeg draws it on a canvas, which Drive mode can't pause. ffmpeg
+// reads the file straight from Plex over HTTP with the user's own token.
+const express = require('express');
+const { spawn } = require('child_process');
+const plex = require('./plextv');
+const library = require('./library');
+
+// The stream budget, in H.264 canvas streams (~0.06 core each: decode and encode both on
+// the iGPU). An MPEG-1 stream (the fallback for cars that can't decode H.264) costs about
+// six of those, since only the CPU can encode MPEG-1.
+const MAX_STREAMS = parseInt(process.env.MAX_STREAMS, 10) || 3;
+const WEIGHT = { h264: 1, mpeg1: 6 };
+const HWACCEL = (process.env.HWACCEL || '').toLowerCase();
+const VAAPI_DEVICE = process.env.VAAPI_DEVICE || '/dev/dri/renderD128';
+
+// What canvas streams can be: H.264 needs the iGPU's encoder, so it's offered only once
+// probe() has seen it work (HWACCEL=vaapi alone doesn't say the driver or device does).
+// Decoding is tried per file, falling back to the CPU (pipeVideo).
+let canvasCodecs = ['mpeg1'];
+const codecOf = (c) => (canvasCodecs.includes(c) ? c : 'mpeg1');
+function probe() {
+  if (HWACCEL !== 'vaapi') return Promise.resolve(canvasCodecs);
+  return new Promise((resolve) => {
+    const proc = spawn('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-nostdin',
+      '-init_hw_device', `vaapi=va:${VAAPI_DEVICE}`, '-filter_hw_device', 'va',
+      '-f', 'lavfi', '-i', 'testsrc2=size=320x176:rate=24', '-frames:v', '12',
+      '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-low_power', '1', '-profile:v', 'constrained_baseline',
+      '-f', 'null', '-',
+    ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    proc.stderr.on('data', (d) => { err += d; });
+    const done = (ok) => {
+      clearTimeout(timer);
+      canvasCodecs = ok ? ['h264', 'mpeg1'] : ['mpeg1'];
+      console.log(ok ? '[stream] iGPU H.264 encoding works: canvas streams are H.264 (MPEG-1 for cars that need it)'
+        : `[stream] iGPU H.264 encoding doesn't work here, so canvas streams are MPEG-1${err ? `: ${err.trim().split('\n').pop()}` : ''}`);
+      resolve(canvasCodecs);
+    };
+    const timer = setTimeout(() => { proc.kill('SIGKILL'); }, 20000);
+    proc.on('error', () => done(false));
+    proc.on('close', (code) => done(code === 0));
+  });
+}
+// Output frame rate: the source's own (24 for film, 25 for PAL, else 30), held
+// constant so the client can turn decoded-frame count into a playback position.
+// Encoding 24p film at 30 would duplicate every 4th frame: more CPU, more judder.
+function outputFps(rate) {
+  const r = parseFloat(rate);
+  if (!r) return 30;
+  return r < 24.5 ? 24 : r < 25.5 ? 25 : 30;
+}
+
+const QUALITY = {
+  360: { width: 640, bitrate: '700k' },
+  480: { width: 854, bitrate: '1100k' },
+  720: { width: 1280, bitrate: '1800k' },
+};
+const qualityOf = (q) => (QUALITY[q] ? Number(q) : 720);
+
+// ---------- source resolution ----------
+
+const itemCache = new Map(); // `${token}:${id}` → { at, item }: the copy that plays, for any quality
+
+// Pick the version closest to (but not below) the target height, so a 1080p copy is used
+// over a 4K one when both exist. Then its first part and the user's selected audio track.
+function pickSource(item, q) {
+  const media = (item.Media || []).filter((m) => m.Part && m.Part[0]);
+  if (!media.length) throw new plex.PlexError(404, 'No playable media');
+  const h = (m) => m.height || 0;
+  const above = media.filter((m) => h(m) >= q).sort((a, b) => h(a) - h(b));
+  const chosen = above[0] || media.sort((a, b) => h(b) - h(a))[0];
+  const part = chosen.Part[0];
+  const streams = part.Stream || [];
+  const audio = streams.find((s) => s.streamType === 2 && s.selected) || streams.find((s) => s.streamType === 2);
+  const video = streams.find((s) => s.streamType === 1) || {};
+  return {
+    url: plex.PLEX_URL + part.key,
+    duration: item.duration || part.duration || chosen.duration || 0,
+    audioIndex: audio && audio.index != null ? audio.index : null,
+    videoCodec: String(chosen.videoCodec || video.codec || '').toLowerCase(),
+    fps: outputFps(video.frameRate || chosen.videoFrameRate),
+    width: chosen.width || video.width || 16, height: chosen.height || video.height || 9,
+    hdr: ['smpte2084', 'arib-std-b67'].includes(video.colorTrc),
+  };
+}
+
+// Looking the item up (and its lighter twin) is Plex round trips; picking the version for
+// a quality isn't, so one lookup serves every quality, codec and car for two minutes.
+async function resolve(session, id, q) {
+  const key = `${session.serverToken}:${id}`;
+  let hit = itemCache.get(key);
+  if (!hit || Date.now() - hit.at > 120000) {
+    const asked = await library.getItem(session.serverToken, id); // also the authorization check
+    if (!library.PLAYABLE.has(asked.type)) throw new plex.PlexError(400, 'Not playable');
+    // A 4K item plays from its 1080p copy in another library when there is one.
+    const item = await library.lighterTwin(session.serverToken, asked);
+    if (item !== asked) console.log(`[stream] ${asked.title}: playing the lighter copy ${item.ratingKey} (from ${asked.ratingKey})`);
+    hit = { at: Date.now(), item };
+    itemCache.set(key, hit);
+    for (const [k, v] of itemCache) if (Date.now() - v.at > 120000) itemCache.delete(k);
+  }
+  return { ...pickSource(hit.item, q), item: hit.item };
+}
+
+// ---------- process bookkeeping ----------
+
+// sid → { video: the ffmpeg, weight: its share of the budget, reserved: starting up }
+const active = new Map();
+
+function slot(sid) {
+  if (!active.has(sid)) active.set(sid, { video: null, weight: 1, reserved: false });
+  return active.get(sid);
+}
+
+function kill(proc) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null || proc.stopping) return;
+  proc.stopping = true;
+  // ffmpeg blocked on a full stdout pipe never sees SIGTERM; closing the pipe makes the write fail.
+  proc.stdout.destroy();
+  try { proc.kill('SIGTERM'); } catch (e) { /* already gone */ }
+  setTimeout(() => {
+    if (proc.exitCode === null && proc.signalCode === null) try { proc.kill('SIGKILL'); } catch (e) { /* gone */ }
+  }, 2000).unref();
+}
+
+function release(sid, proc) {
+  const s = active.get(sid);
+  if (s && s.video === proc) s.video = null;
+  if (s && !s.video && !s.reserved) active.delete(sid);
+}
+
+// Budget in use, in H.264-stream units (see WEIGHT): running ffmpegs (not ones already
+// being stopped) and starts still looking the title up.
+function streamsInUse(exceptSid) {
+  let n = 0;
+  for (const [sid, s] of active) if (sid !== exceptSid && ((s.video && !s.video.stopping) || s.reserved)) n += s.weight;
+  return n;
+}
+
+function inputArgs(src, token, offset) {
+  return [
+    '-hide_banner', '-loglevel', 'error', '-nostdin',
+    '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '10',
+    '-headers', `X-Plex-Token: ${token}\r\n`, // header, not URL, so the token isn't in `ps`
+    '-ss', offset.toFixed(3),
+    '-i', src.url,
+  ];
+}
+
+function runFfmpeg(label, args) {
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let errs = 0;
+  proc.stderr.on('data', (d) => {
+    if (!proc.stopping && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${d}`);
+  });
+  proc.on('error', (e) => console.error(`[ffmpeg ${label}] spawn failed: ${e.message}`));
+  return proc;
+}
+
+function clampOffset(v, duration) {
+  const sec = Math.max(0, parseFloat(v) || 0);
+  return duration ? Math.min(sec, Math.max(0, duration / 1000 - 1)) : sec;
+}
+
+// ---------- starting streams (shared by the player and the Frunk partner API) ----------
+
+// Video into a sink (a WebSocket for the player, or a shared Watch Party broadcast).
+// sid: one video per sid, a new one replaces the old. opts.audio: put MP2 audio in the
+// same stream (JSMpeg then plays both in sync, and one ffmpeg reads the file instead of
+// two). Throws { status } when it can't start.
+async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
+  const s = slot(sid);
+  kill(s.video);
+  const codec = codecOf(opts.codec);
+  // The first stream always fits, even one heavier than the whole budget.
+  const inUse = streamsInUse(sid);
+  if (inUse && inUse + WEIGHT[codec] > MAX_STREAMS) {
+    release(sid, null);
+    throw Object.assign(new Error('Too many streams'), { status: 429 });
+  }
+  // Counted from now, so starts that overlap the Plex lookup below can't all fit.
+  s.weight = WEIGHT[codec];
+  s.reserved = true;
+  let src;
+  try {
+    src = await resolve(session, id, q);
+  } finally {
+    s.reserved = false;
+  }
+  if (!sink.open()) return release(sid, null);
+  const offset = clampOffset(rawOffset, src.duration);
+  const useHw = HWACCEL === 'vaapi' && VAAPI_CODECS.has(src.videoCodec);
+  console.log(`[stream] video ${session.username} id=${id} q=${q} ${codec} from ${src.videoCodec}${src.hdr ? ' HDR' : ''} at ${offset.toFixed(1)}s (${useHw ? 'vaapi' : 'software'} decode)`);
+  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec);
+  pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
+}
+
+// The player's video WebSocket: /ws/video?id=&q=&codec=&offset=, sound included.
+async function handleVideo(ws, query, sid, session) {
+  const id = query.get('id');
+  if (!library.isKey(id)) return ws.close(4400, 'Bad id');
+  try {
+    await startVideo(wsSink(ws), sid, session, id, qualityOf(query.get('q')), query.get('offset'),
+      { codec: query.get('codec'), audio: true });
+  } catch (e) {
+    try { ws.close(e.status === 429 ? 4429 : 4404, e.status === 429 ? 'Too many streams' : 'Not available'); } catch (err) { /* closed */ }
+  }
+}
+
+// Codecs the Alder Lake-N iGPU decodes; anything else goes straight to software.
+const VAAPI_CODECS = new Set(['h264', 'hevc', 'h265', 'vp9', 'av1', 'mpeg2video', 'vc1']);
+
+// H.264 for the car: constrained baseline (what its WebAssembly decoder handles: I and
+// P frames, no B), encoded by the iGPU's low-power engine (VDEnc; same quality as the
+// "full" mode, less iGPU time, and it leaves the shader cores to Plex). Sizes are
+// multiples of 16 because the car's decoder doesn't crop. A 1 s GOP; every keyframe is
+// an IDR with SPS/PPS in front, so a car joining a party stream can start right away.
+function h264Size(src, q) {
+  const w = (QUALITY[q].width >> 4) << 4;
+  return { w, h: Math.max(16, Math.round((w * src.height) / src.width / 16) * 16) };
+}
+
+const HW_DECODE = ['-hwaccel', 'vaapi', '-hwaccel_device', VAAPI_DEVICE, '-hwaccel_output_format', 'vaapi'];
+const TONEMAP = 'tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709';
+
+// What differs per codec: the device setup, the filters and the encoder.
+function codecArgs(src, q, hw, codec) {
+  const { width, bitrate } = QUALITY[q];
+  const rate = ['-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bitrate, '-bf', '0'];
+  if (codec === 'h264') {
+    const { w, h } = h264Size(src, q);
+    return {
+      // A codec the iGPU can't decode: decode on the CPU, encode on the iGPU anyway.
+      device: hw ? HW_DECODE : ['-init_hw_device', `vaapi=va:${VAAPI_DEVICE}`, '-filter_hw_device', 'va'],
+      vf: hw ? [src.hdr && TONEMAP, `scale_vaapi=w=${w}:h=${h}:format=nv12`] : [`scale=${w}:${h}`, 'format=nv12', 'hwupload'],
+      encode: ['-c:v', 'h264_vaapi', '-low_power', '1', '-profile:v', 'constrained_baseline', '-g', String(src.fps), ...rate],
+    };
+  }
+  // On the GPU: decode, (tone-map HDR), and scale down before copying frames back to RAM.
+  // Scaling 4K on the CPU is what makes software decode fall behind real time. Frames
+  // are converted to the encoder's yuv420p on the GPU too, so the CPU only copies and
+  // encodes what's kept (~10% less than doing it after).
+  return {
+    device: hw ? HW_DECODE : [],
+    vf: hw ? [src.hdr && TONEMAP, `scale_vaapi=w=${width}:h=-2:format=yuv420p`, 'hwdownload', 'format=yuv420p']
+      : [`scale=${width}:-2`, 'format=yuv420p'],
+    encode: ['-c:v', 'mpeg1video', ...rate],
+  };
+}
+
+function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1') {
+  const c = codecArgs(src, q, hw, codec);
+  return [
+    ...c.device,
+    '-re',
+    ...inputArgs(src, token, offset),
+    '-map', '0:V:0', '-sn', '-dn', // capital V skips cover-art "video" streams
+    ...(audio
+      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2']
+      : ['-an']),
+    // Frames are dropped to the output rate first, so nothing after works on extras.
+    '-vf', [`fps=${src.fps}`, ...c.vf].filter(Boolean).join(','),
+    ...c.encode,
+    '-f', 'mpegts', '-muxdelay', '0.1', '-muxpreload', '0',
+    '-',
+  ];
+}
+
+// Sinks: where video goes. write() returns false when the reader is behind (on a slow
+// LTE link, stop reading ffmpeg instead of buffering without limit); onDrain says when
+// to carry on.
+function wsSink(ws) {
+  let timer = null;
+  return {
+    open: () => ws.readyState === ws.OPEN,
+    write(chunk) {
+      ws.send(chunk);
+      return ws.bufferedAmount <= 2 * 1024 * 1024;
+    },
+    onDrain(fn) {
+      clearInterval(timer);
+      timer = setInterval(() => {
+        if (ws.bufferedAmount < 512 * 1024) { clearInterval(timer); timer = null; fn(); }
+      }, 100);
+    },
+    onClose: (fn) => ws.on('close', fn),
+    offClose: (fn) => ws.off('close', fn),
+    end() {
+      clearInterval(timer);
+      try { ws.close(1000, 'End'); } catch (e) { /* closed */ }
+    },
+  };
+}
+
+// Runs one ffmpeg into the sink. If it dies before sending anything and a fallback is
+// given (GPU pipeline failed on this file), retry once with the software pipeline.
+function pipeVideo(sink, sid, id, args, fallback) {
+  const proc = runFfmpeg(`video ${id}`, args);
+  slot(sid).video = proc;
+  let sent = 0;
+  proc.stdout.on('data', (chunk) => {
+    if (!sink.open()) return;
+    sent += chunk.length;
+    if (!sink.write(chunk)) {
+      proc.stdout.pause();
+      sink.onDrain(() => proc.stdout.resume());
+    }
+  });
+  const stop = () => kill(proc);
+  sink.onClose(stop);
+  proc.on('close', (code) => {
+    release(sid, proc);
+    sink.offClose(stop);
+    if (code !== 0 && !sent && fallback && !proc.stopping && sink.open() && slot(sid).video === null) {
+      console.log(`[stream] vaapi failed for id=${id}; retrying in software`);
+      return pipeVideo(sink, sid, id, fallback(), null);
+    }
+    sink.end();
+  });
+}
+
+// ---------- HTTP routes (mounted under /api, behind requireAuth) ----------
+
+const scrobbled = new Set();
+
+const wrap = (fn) => (req, res) =>
+  fn(req, res).catch((e) => {
+    const status = [400, 404, 429].includes(e.status) ? e.status : 502;
+    if (status === 502) console.error('[stream]', e.message);
+    if (!res.headersSent) res.status(status).json({ error: status === 502 ? 'Plex request failed' : status === 429 ? 'Too many people are watching' : 'Not available' });
+  });
+
+const router = express.Router();
+
+// What the player needs before starting: title, duration, resume point, next episode.
+router.get('/play/:id', wrap(async (req, res) => {
+  if (!library.isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
+  const src = await resolve(req.session, req.params.id, qualityOf(req.query.q));
+  const m = src.item;
+  const busy = streamsInUse(req.sid) >= MAX_STREAMS;
+  let next = null;
+  try { next = await library.nextEpisode(req.session.serverToken, m); } catch (e) { /* optional */ }
+  res.json({
+    ...library.slim(m),
+    duration: src.duration,
+    fps: src.fps,
+    codecs: canvasCodecs,
+    busy,
+    next,
+  });
+}));
+
+// Client reports position so Plex's Continue Watching / watched state stay correct.
+router.post('/progress', express.json({ limit: '4kb' }), wrap(async (req, res) => {
+  const { id, state } = req.body || {};
+  const device = plex.cleanDevice(req.body && req.body.device); // reports as this viewer's own player
+  const time = Math.round(Number(req.body && req.body.time) || 0);
+  const duration = Math.round(Number(req.body && req.body.duration) || 0);
+  if (!library.isKey(id) || !['playing', 'paused', 'stopped'].includes(state)) {
+    return res.status(400).json({ error: 'Bad request' });
+  }
+  if (state === 'stopped') {
+    const s = active.get(req.sid);
+    if (s) kill(s.video);
+  }
+  const token = req.session.serverToken;
+  const qs = new URLSearchParams({
+    ratingKey: id, key: `/library/metadata/${id}`, state, time, duration,
+    identifier: 'com.plexapp.plugins.library',
+  });
+  await plex.pms(`/:/timeline?${qs}`, token, { json: false, device });
+  const sk = `${req.session.userId}:${id}`;
+  if (duration && time / duration >= 0.9 && !scrobbled.has(sk)) {
+    if (scrobbled.size > 5000) scrobbled.clear(); // only stops a double scrobble in one sitting
+    scrobbled.add(sk);
+    await plex.pms(`/:/scrobble?${new URLSearchParams({ key: id, identifier: 'com.plexapp.plugins.library' })}`, token, { json: false, device });
+  } else if (duration && time / duration < 0.5) {
+    scrobbled.delete(sk); // rewatching later should scrobble again
+  }
+  res.json({ ok: true });
+}));
+
+function killAll() {
+  for (const s of active.values()) kill(s.video);
+}
+
+module.exports = {
+  router, handleVideo, killAll, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
+  canvasCodecs: () => canvasCodecs,
+  _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse },
+};

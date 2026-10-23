@@ -1,0 +1,171 @@
+// FSP as it runs: signed in through a stand-in plex.tv, reading a stand-in Plex, and
+// streaming through the stand-in ffmpeg (test/bin), whose runs each test can read back.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const WebSocket = require('ws');
+const { fakePlex, startFsp, partner, readFor, sleep } = require('./helpers');
+
+async function setup(t, opts) {
+  const plex = await fakePlex();
+  const srv = await startFsp(plex, opts);
+  t.after(() => Promise.all([srv.stop(), plex.close()]));
+  return { plex, srv };
+}
+const get = (srv, path, headers = {}) => fetch(srv.base + path, { headers });
+const json = async (r) => (await r).json();
+// A party car's stream request, as Frunk makes it.
+const party = (srv, q) => fetch(`${srv.base}/partner/party?${new URLSearchParams({ id: '10', pos: '5', q: '480', ...q })}`, { headers: partner() });
+const streams = (srv) => srv.ffmpeg().filter((a) => !a.includes('null')); // not the startup probe
+
+test("signing in: the Plex server's owner claims FSP, people it's shared with get in, others don't", async (t) => {
+  const { plex, srv } = await setup(t, { claimed: false });
+  async function signIn(token) {
+    const r = await fetch(`${srv.base}/auth/link`, { method: 'POST' });
+    assert.deepEqual(await r.json(), { code: 'WXYZ' }, 'the code to enter at plex.tv/link');
+    const pending = r.headers.getSetCookie().find((c) => c.startsWith('pd_pending=')).split(';')[0];
+    plex.next = token; // entered at plex.tv/link by this person
+    const s = await fetch(`${srv.base}/auth/link/status`, { headers: { cookie: pending } });
+    const sid = s.headers.getSetCookie().find((c) => c.startsWith('pd_sid='));
+    return { body: await s.json(), cookie: sid && sid.split(';')[0] };
+  }
+  assert.match((await signIn('friend-tv')).body.error, /owner needs to sign in first/);
+  const owner = await signIn('owner-tv');
+  assert.deepEqual(owner.body, { ok: true });
+  const me = await json(get(srv, '/api/me', { cookie: owner.cookie }));
+  assert.deepEqual([me.username, me.isOwner, me.owner], ['owner', true, 'owner']);
+  const friend = await signIn('friend-tv');
+  assert.equal((await json(get(srv, '/api/me', { cookie: friend.cookie }))).isOwner, false);
+  assert.match((await signIn('stranger-tv')).body.error, /doesn't have access/);
+});
+
+test("the API needs a session, and changes must come from FSP's own pages", async (t) => {
+  const { srv } = await setup(t);
+  assert.equal((await get(srv, '/api/me')).status, 401);
+  assert.equal((await get(srv, '/api/me', { cookie: 'pd_sid=made-up' })).status, 401);
+  assert.equal((await get(srv, '/api/me', { cookie: srv.cookie.owner })).status, 200);
+  const progress = (origin) => fetch(`${srv.base}/api/progress`, {
+    method: 'POST',
+    headers: { cookie: srv.cookie.owner, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: '10', state: 'paused', time: 1000, duration: 6000000 }),
+  });
+  assert.equal((await progress('https://evil.example')).status, 403);
+  assert.equal((await progress(srv.base)).status, 200);
+});
+
+test('the partner API answers only Frunk: the shared secret, over the LAN', async (t) => {
+  const { srv } = await setup(t);
+  const p = (path, headers) => get(srv, `/partner${path}`, headers);
+  assert.equal((await p('/info?id=10')).status, 404, 'as if it were not there');
+  assert.equal((await p('/info?id=10', partner('server-owner', { authorization: 'Bearer nope' }))).status, 404);
+  assert.equal((await p('/info?id=10', partner('server-owner', { 'x-forwarded-for': '203.0.113.9' }))).status, 404, 'not through the proxy');
+  assert.deepEqual(await json(p('/info?id=10', partner())), { title: 'Arrival', duration: 6000000, fps: 24, codecs: ['h264', 'mpeg1'] });
+  assert.deepEqual((await json(p('/sections', partner()))).ids, ['1', '3'], 'not the 4K copy of Movies');
+  assert.deepEqual(await json(p('/twin?id=20', partner())), { id: '10' }, 'a 4K title plays from its 1080p twin');
+  assert.deepEqual(await json(p('/twin?id=11', partner())), { id: '11' });
+
+  // A party car's note goes to the owner's Car check page, and only theirs.
+  const note = await fetch(`${srv.base}/partner/note`, {
+    method: 'POST', headers: { ...partner(), 'content-type': 'application/json' }, body: JSON.stringify({ user: 'Kim', why: 'first minute', fps: 29.9 }),
+  });
+  assert.equal(note.status, 200);
+  const [first] = await json(get(srv, '/api/admin/car-notes', { cookie: srv.cookie.owner }));
+  assert.deepEqual([first.user, first.why, first.fps, first.via], ['Kim (Frunk party)', 'first minute', 29.9, 'frunk']);
+  assert.equal((await get(srv, '/api/admin/car-notes', { cookie: srv.cookie.friend })).status, 404);
+});
+
+test('H.264 is offered only when the iGPU can really encode it', async (t) => {
+  const plex = await fakePlex();
+  t.after(() => plex.close());
+  for (const [env, codecs] of [[{}, ['h264', 'mpeg1']], [{ FAKE_FFMPEG_FAIL: 'h264_vaapi' }, ['mpeg1']], [{ HWACCEL: '' }, ['mpeg1']]]) {
+    const srv = await startFsp(plex, { env });
+    const info = await json(get(srv, '/partner/info?id=10', partner()));
+    await srv.stop();
+    assert.deepEqual(info.codecs, codecs, JSON.stringify(env));
+  }
+});
+
+test('party streams: one per stretch for all its cars, 720p cars share a 480p one, a seek hands over', async (t) => {
+  const { srv } = await setup(t);
+  const stats = async () => (await json(get(srv, '/partner/stats', partner()))).parties;
+  const a = await party(srv, { key: 'ABCD:1:100', codec: 'h264', q: '480' });
+  assert.equal(a.status, 200);
+  assert.equal(a.headers.get('content-type'), 'video/mp2t');
+  const b = await party(srv, { key: 'ABCD:1:100', codec: 'h264', q: '720' });
+  assert.ok((await readFor(b, { bytes: 3000, ms: 3000 })) >= 3000, 'the 720p car gets pictures');
+  assert.deepEqual((await stats()).map((s) => [s.key, s.q]), [['ABCD:1:100:h264:480', 480]], 'one encode for both');
+  assert.equal(streams(srv).length, 1);
+
+  // A car asking for less than what runs gets its own (it may not keep up with more).
+  const c = await party(srv, { key: 'ABCD:1:100', codec: 'h264', q: '360' });
+  assert.equal(streams(srv).length, 2);
+  // The party seeks: everyone leaves the old stretch and asks for the new one, which
+  // starts at once; the old ones stop rather than encode on through their grace period.
+  await Promise.all([a.body.cancel(), c.body.cancel()]);
+  await sleep(200);
+  const d = await party(srv, { key: 'ABCD:1:200', codec: 'h264', q: '480' });
+  assert.equal(d.status, 200);
+  assert.deepEqual((await stats()).map((s) => s.key), ['ABCD:1:200:h264:480']);
+  await d.body.cancel();
+});
+
+test("the stream budget: MPEG-1 counts six, the first stream always fits, overlapping starts can't all fit", async (t) => {
+  const { plex, srv } = await setup(t, { env: { MAX_STREAMS: '3' } });
+  const first = await party(srv, { key: 'P1:1:1', codec: 'mpeg1' });
+  assert.equal(first.status, 200, 'heavier than the whole budget, but nothing else runs');
+  assert.equal((await party(srv, { key: 'P2:1:1', codec: 'h264' })).status, 429);
+  await first.body.cancel();
+
+  // Two parties starting together while Plex is slow to answer: only one fits.
+  const srv2 = await startFsp(plex, { env: { MAX_STREAMS: '6' } });
+  t.after(() => srv2.stop());
+  plex.delay = 400;
+  const both = await Promise.all([party(srv2, { key: 'Q1:1:1', codec: 'mpeg1' }), party(srv2, { key: 'Q2:1:1', codec: 'mpeg1' })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 429]);
+  await Promise.all(both.map((r) => r.body.cancel()));
+});
+
+test("a file the iGPU can't decode plays with the CPU decoding, still encoded on the iGPU", async (t) => {
+  const { srv } = await setup(t, { env: { FAKE_FFMPEG_FAIL: '-hwaccel' } });
+  const r = await party(srv, { key: 'F:1:1', codec: 'h264' });
+  assert.ok((await readFor(r, { bytes: 2000, ms: 4000 })) >= 2000);
+  const [gpu, cpu] = streams(srv);
+  assert.ok(gpu.includes('-hwaccel') && !cpu.includes('-hwaccel'));
+  assert.equal(cpu[cpu.indexOf('-c:v') + 1], 'h264_vaapi');
+});
+
+test("the player's WebSocket: the picture and its sound in one stream, from a 4K title's 1080p twin", async (t) => {
+  const { plex, srv } = await setup(t);
+  const url = `ws://127.0.0.1:${srv.port}/ws/video?id=20&q=480&codec=h264&offset=3`;
+  const ws = new WebSocket(url, { headers: { cookie: srv.cookie.owner } });
+  const got = await new Promise((resolve, reject) => {
+    let n = 0;
+    ws.on('message', (d) => { n += d.length; if (n > 3000) resolve(n); });
+    ws.on('error', reject);
+  });
+  ws.close();
+  assert.ok(got > 3000);
+  const [run] = streams(srv);
+  assert.equal(run[run.indexOf('-c:a') + 1], 'mp2');
+  assert.equal(run[run.indexOf('-i') + 1], `${plex.url}/library/parts/1080/file.mkv`);
+
+  for (const headers of [{}, { cookie: srv.cookie.owner, origin: 'https://evil.example' }]) {
+    const bad = new WebSocket(url, { headers });
+    assert.match(String(await new Promise((r) => bad.on('error', r))), /401/);
+  }
+});
+
+test("Up next: the season's next episode, then the next season's first", async (t) => {
+  const { srv } = await setup(t);
+  const next = async (id) => (await json(get(srv, `/api/next/${id}`, { cookie: srv.cookie.owner }))).next;
+  assert.equal((await next(41)).id, '42');
+  assert.equal((await next(42)).id, '43');
+  assert.equal(await next(43), null);
+  assert.equal(await next(10), null, 'a movie has none');
+});
+
+test('a library listing is fetched once, however many ask at the same time', async (t) => {
+  const { plex, srv } = await setup(t);
+  const lists = await Promise.all([1, 2, 3].map(() => json(get(srv, '/api/sections', { cookie: srv.cookie.owner }))));
+  assert.deepEqual(lists[0].map((s) => s.title), ['Movies', 'TV Shows'], 'not the 4K copy');
+  for (const id of [1, 2, 3]) assert.equal(plex.hits[`/library/sections/${id}/all`], 1);
+});
