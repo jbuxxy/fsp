@@ -107,6 +107,7 @@ function create(key, segment, startPos, codec, q) {
       const offset = b.bytes;
       b.bytes += chunk.length;
       scan(chunk);
+      // A slow car is dropped (MAX_BEHIND): the party never waits for one.
       for (const l of b.listeners) {
         let out = chunk;
         if (!l.started) {
@@ -119,9 +120,8 @@ function create(key, segment, startPos, codec, q) {
         l.res.write(out);
         if (l.res.writableLength > MAX_BEHIND) drop(l);
       }
-      return true; // never hold the whole party back for one slow car
     },
-    onDrain() {},
+    output: (fn) => fn('pipe'),
     onClose: (fn) => b.closers.add(fn),
     offClose: (fn) => b.closers.delete(fn),
     end() {

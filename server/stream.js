@@ -152,18 +152,21 @@ function inputArgs(src, token, offset) {
   ];
 }
 
-const QUIET_EXIT = /Broken pipe|Error muxing a packet|Error writing trailer|Error closing file|Last message repeated/;
+// ffmpeg's errors, a line at a time, at most 20. A car that leaves closes the
+// connection under ffmpeg, which then exits on its own before Node notices; what it
+// says about that isn't worth a log.
+const QUIET_EXIT = /Broken pipe|Error muxing a packet|Last message repeated/;
 
 function runFfmpeg(label, args, out = 'pipe') {
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', out, 'pipe'] });
   let errs = 0;
   let partial = '';
   proc.stderr.on('data', (d) => {
+    if (proc.stopping || errs >= 20) return;
     const lines = (partial + d).split('\n');
-    partial = lines.pop(); // ffmpeg writes a line in pieces
+    partial = lines.pop().slice(-4096); // ffmpeg writes a line in pieces
     for (const l of lines) {
-      // A car that leaves closes the connection under ffmpeg: that's not worth a log.
-      if (!proc.stopping && l && !QUIET_EXIT.test(l) && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${l}\n`);
+      if (l && !QUIET_EXIT.test(l) && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${l}\n`);
     }
   });
   proc.on('error', (e) => console.error(`[ffmpeg ${label}] spawn failed: ${e.message}`));
@@ -267,10 +270,8 @@ function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1') {
   ];
 }
 
-// Sinks: where video goes. A sink with output() is a connection ffmpeg writes into
-// itself; otherwise ffmpeg's output is handed to write(), which returns false when the
-// reader is behind (stop reading ffmpeg instead of buffering without limit), and
-// onDrain says when to carry on.
+// Sinks: where video goes. output(fn) calls fn with ffmpeg's stdout: a connection
+// ffmpeg writes into itself, or 'pipe', and then each chunk is handed to write().
 
 // The player's stream: an HTTP response whose connection becomes ffmpeg's stdout, so
 // the video never passes through Node (relaying it cost ~1.4% of a core per car, a fifth
@@ -284,7 +285,8 @@ function socketSink(res) {
     output(fn) {
       if (headed) return fn(socket);
       headed = true;
-      socket.write('HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n', () => fn(socket));
+      socket.write('HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\n' +
+        'X-Accel-Buffering: no\r\nConnection: close\r\n\r\n', () => fn(socket));
     },
     onClose: (fn) => res.on('close', fn),
     offClose: (fn) => res.off('close', fn),
@@ -295,25 +297,17 @@ function socketSink(res) {
 // Runs one ffmpeg into the sink. If it dies before sending anything and a fallback is
 // given (GPU pipeline failed on this file), retry once with the software pipeline.
 function pipeVideo(sink, sid, id, args, fallback) {
-  if (sink.output) return sink.output((out) => runVideo(sink, sid, id, args, fallback, out));
-  runVideo(sink, sid, id, args, fallback, 'pipe');
+  sink.output((out) => {
+    if (!sink.open()) return release(sid, null);
+    const proc = runFfmpeg(`video ${id}`, args, out);
+    watchVideo(proc, sink, sid, id, fallback);
+  });
 }
-function runVideo(sink, sid, id, args, fallback, out) {
-  if (!sink.open()) return release(sid, null);
-  const proc = runFfmpeg(`video ${id}`, args, out);
+function watchVideo(proc, sink, sid, id, fallback) {
   const started = Date.now();
   slot(sid).video = proc;
   let sent = 0;
-  if (proc.stdout) {
-    proc.stdout.on('data', (chunk) => {
-      if (!sink.open()) return;
-      sent += chunk.length;
-      if (!sink.write(chunk)) {
-        proc.stdout.pause();
-        sink.onDrain(() => proc.stdout.resume());
-      }
-    });
-  }
+  if (proc.stdout) proc.stdout.on('data', (chunk) => { if (sink.open()) { sent += chunk.length; sink.write(chunk); } });
   const stop = () => kill(proc);
   sink.onClose(stop);
   proc.on('close', (code) => {
