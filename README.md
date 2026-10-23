@@ -22,7 +22,7 @@ It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-vid
 - **Plays in the car's browser in Park and in Drive.** Video goes to a `<canvas>` (JSMpeg) and sound to Web Audio, the two parts of the browser Drive mode doesn't pause.
 - **Your Plex, your sharing.** Sign in with Plex. The server's owner claims FSP on the first sign-in, and after that anyone the Plex server is shared with can sign in. Each person sees only the libraries shared with them.
 - **Plex's own home screen.** Recently Added, Continue Watching and the other rows come from Plex, with search, library browsing, posters, episodes and Up Next.
-- **Light on the server.** On an Intel iGPU, FSP decodes and re-encodes to H.264 entirely on the GPU: about 7% of one CPU core per car, sound included. A 4K title plays from its 1080p copy in another library when there is one.
+- **Light on the server.** On an Intel iGPU, FSP decodes and re-encodes to H.264 entirely on the GPU: about 6% of one CPU core per car, sound included. A 4K title plays from its 1080p copy in another library when there is one.
 - **Made for the car's screen.** Big buttons and a code sign-in (enter it at plex.tv/link on your phone). Quality is picked per car: 720p on newer cars, 480p on older ones, stepping down by itself if the car falls behind.
 - **Phones and computers too.** Plex's own stream in a regular player, "Original" quality up to 1080p, with a bitrate cap for viewers outside your network.
 - **Shows up in Plex and Tautulli** as "FSP · Tesla", "FSP · iPhone" and so on, with progress and watched status kept in sync.
@@ -50,14 +50,16 @@ It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-vid
 
 ### Server load
 
-About **7% of one CPU core per car stream**, sound included, flat as streams are added: the iGPU does the decoding, scaling and encoding. Measured on an Intel N150 mini PC (Alder Lake-N iGPU), 720p H.264 streams from an HEVC film, each a separate encode:
+About **6% of one CPU core per car stream**, sound included, flat as streams are added: the iGPU does the decoding, scaling and encoding, and ffmpeg writes each stream straight into the car's connection, so FSP's own process does nothing per stream. Measured on an Intel N150 mini PC (Alder Lake-N iGPU), 720p H.264 streams from HEVC films, each a separate viewer:
 
 | Streams at once | FSP CPU in all | Per stream |
 |---|---|---|
-| 1 | 7% of one core | 7.1% |
-| 2 | 14% | 6.8% |
-| 4 | 26% | 6.6% |
-| 6 | 43% | 7.1% |
+| 1 | 6.1% of one core | 6.1% |
+| 2 | 12.4% | 6.2% |
+| 4 | 24.7% | 6.2% |
+| 6 | 37.4% | 6.2% |
+
+A Watch Party stream costs about 7%, as FSP passes it on to each car in the party, but it's one stream however many cars join.
 
 The iGPU itself tops out at about 8 such streams alongside a Plex hardware transcode; beyond that its driver refuses new jobs.
 
