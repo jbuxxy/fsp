@@ -327,10 +327,9 @@
       var canvas = document.createElement('canvas');
       $('c').replaceWith(canvas); canvas.id = 'c';
       var frames = 0, behind = 0, first = 0;
-      var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host +
-        '/ws/video?id=' + item.id + '&q=' + q + '&codec=h264&offset=' + Math.floor((item.viewOffset || 600000) / 1000);
+      var url = '/api/video?id=' + item.id + '&q=' + q + '&codec=h264&offset=' + Math.floor((item.viewOffset || 600000) / 1000);
       var p = H264.createPlayer(url, {
-        canvas: canvas, audio: false, pauseWhenHidden: false, reconnectInterval: 0, fps: 24, backend: backend,
+        canvas: canvas, audio: false, pauseWhenHidden: false, source: H264.fetchSource(), fps: 24, backend: backend,
         onBehind: function () { behind++; },
         onVideoDecode: function () { frames++; if (!first) first = Date.now(); },
       });

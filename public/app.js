@@ -753,13 +753,13 @@
     var c = el('canvas', { style: 'opacity:0' });
     p.ui.stage.insertBefore(c, p.ui.buffer);
     p.canvas = c;
-    var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host +
-      '/ws/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + v.toFixed(2);
+    var url = '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + v.toFixed(2);
     p.fpsCount = 0; p.fpsAt = Date.now();
     p.noteStart = 0;
     var opts = {
       canvas: c, audio: true, streaming: true, pauseWhenHidden: false, preserveDrawingBuffer: false,
-      reconnectInterval: 0, videoBufferSize: 4 * 1024 * 1024,
+      videoBufferSize: 4 * 1024 * 1024,
+      source: H264.fetchSource(null, function (err) { if (P === p && p.canvas === c) streamFailed(p, err); }),
       fps: (p.info && p.info.fps) || FPS, backend: p.backend,
       onBehind: function () { if (P === p && p.canvas === c) stepDown(p); },
       onVideoDecode: function () {
@@ -773,6 +773,14 @@
     };
     p.jsm = p.codec === 'h264' ? H264.createPlayer(url, opts) : new JSMpeg.Player(url, H264.soundOptions(opts));
     p.jsm.volume = vol;
+  }
+
+  // The stream was refused (too many watching) or broke off (the network, a restart).
+  function streamFailed(p, err) {
+    var at = p.frames ? position(p) : p.offset;
+    stopStreams(p, true); p.playing = false; p.offset = at; setIcon(p.ui.playBtn, 'play');
+    if (p.frames) report(p, 'paused');
+    message(p, p.frames ? 'Lost the connection' : err.message, 'Try again', function () { start(p, at); });
   }
 
   // This car can't keep up: a step down (H264.nextStep), at most one per 15 s.

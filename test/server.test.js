@@ -2,7 +2,6 @@
 // streaming through the stand-in ffmpeg (test/bin), whose runs each test can read back.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const WebSocket = require('ws');
 const { fakePlex, startFsp, partner, readFor, sleep } = require('./helpers');
 
 async function setup(t, opts) {
@@ -133,25 +132,40 @@ test("a file the iGPU can't decode plays with the CPU decoding, still encoded on
   assert.equal(cpu[cpu.indexOf('-c:v') + 1], 'h264_vaapi');
 });
 
-test("the player's WebSocket: the picture and its sound in one stream, from a 4K title's 1080p twin", async (t) => {
+test("the player's stream: the picture and its sound in one stream, from a 4K title's 1080p twin", async (t) => {
   const { plex, srv } = await setup(t);
-  const url = `ws://127.0.0.1:${srv.port}/ws/video?id=20&q=480&codec=h264&offset=3`;
-  const ws = new WebSocket(url, { headers: { cookie: srv.cookie.owner } });
-  const got = await new Promise((resolve, reject) => {
-    let n = 0;
-    ws.on('message', (d) => { n += d.length; if (n > 3000) resolve(n); });
-    ws.on('error', reject);
-  });
-  ws.close();
-  assert.ok(got > 3000);
+  const url = `${srv.base}/api/video?id=20&q=480&codec=h264&offset=3`;
+  const r = await fetch(url, { headers: { cookie: srv.cookie.owner } });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'video/mp2t');
+  assert.ok((await readFor(r, { bytes: 3000, ms: 4000 })) >= 3000);
   const [run] = streams(srv);
   assert.equal(run[run.indexOf('-c:a') + 1], 'mp2');
   assert.equal(run[run.indexOf('-i') + 1], `${plex.url}/library/parts/1080/file.mkv`);
 
-  for (const headers of [{}, { cookie: srv.cookie.owner, origin: 'https://evil.example' }]) {
-    const bad = new WebSocket(url, { headers });
-    assert.match(String(await new Promise((r) => bad.on('error', r))), /401/);
-  }
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url, { headers: { cookie: srv.cookie.owner, origin: 'https://evil.example' } })).status, 403);
+});
+
+test("the player's stream: a file the iGPU can't decode is retried with the CPU decoding", async (t) => {
+  const { srv } = await setup(t, { env: { FAKE_FFMPEG_FAIL: '-hwaccel' } });
+  const r = await fetch(`${srv.base}/api/video?id=10&q=480&codec=h264&offset=0`, { headers: { cookie: srv.cookie.owner } });
+  assert.ok((await readFor(r, { bytes: 2000, ms: 4000 })) >= 2000);
+  const [gpu, cpu] = streams(srv);
+  assert.ok(gpu.includes('-hwaccel') && !cpu.includes('-hwaccel'));
+});
+
+test("the player's stream: its ffmpeg (and its share of the budget) ends when the car goes away", async (t) => {
+  const { srv } = await setup(t, { env: { MAX_STREAMS: '1' } });
+  const busy = async () => (await json(get(srv, '/api/play/10', { cookie: srv.cookie.friend }))).busy;
+  const r = await fetch(`${srv.base}/api/video?id=10&q=480&codec=h264&offset=0`, { headers: { cookie: srv.cookie.owner } });
+  const reader = r.body.getReader();
+  assert.ok((await reader.read()).value.length > 0);
+  assert.equal(await busy(), true, 'the owner is watching');
+  await reader.cancel();
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline && (await busy())) await sleep(100);
+  assert.equal(await busy(), false);
 });
 
 test("Up next: the season's next episode, then the next season's first", async (t) => {

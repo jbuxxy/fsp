@@ -35,7 +35,7 @@ It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-vid
   Plex Media Server ──── file ────►│ ffmpeg: iGPU decode → scale → H.264 encode      │
   (your library)                   │         + MP2 sound, in one MPEG-TS stream      │
                                    └───────────────────────┬─────────────────────────┘
-                                                           │ WebSocket
+                                                           │ HTTP, straight from ffmpeg
                                    ┌───────────────────────▼─────────────────────────┐
                                    │ Tesla browser                                   │
                                    │   JSMpeg + h264.js → <canvas>  (picture)        │
@@ -67,7 +67,7 @@ The iGPU itself tops out at about 8 such streams alongside a Plex hardware trans
 
 - A **Plex Media Server** you own, and its URL as seen from FSP (`http://127.0.0.1:32400` when both run on the same host).
 - **Docker** (or Node.js 20+ with ffmpeg).
-- **HTTPS.** The car's browser only opens WebSockets on secure pages, so FSP needs to sit behind a reverse proxy with a certificate (nginx, Caddy, Traefik, Nginx Proxy Manager…), with WebSockets allowed.
+- **HTTPS.** The car's browser only offers its video decoder (WebCodecs) to secure pages, so FSP needs to sit behind a reverse proxy with a certificate (nginx, Caddy, Traefik, Nginx Proxy Manager…), with response buffering off.
 - **Recommended: an Intel iGPU** (VA-API, `/dev/dri`) for H.264. Without one, every car stream is MPEG-1 and costs much more CPU.
 
 ## Quick start
@@ -110,14 +110,12 @@ The iGPU itself tops out at about 8 such streams alongside a Plex hardware trans
 
    **Images.** `:stable` is the latest release (one is cut each night when there are changes, versioned `YYYY.M.N`). `:latest` follows `main`. `:2026.10.1` and the like pin a release. To build from source instead, clone the repo and use `build: .` in place of `image:`.
 
-4. Point your reverse proxy at `http://<host>:8742`, with WebSockets on, buffering off and long timeouts. For nginx:
+4. Point your reverse proxy at `http://<host>:8742`, with buffering off and long timeouts. For nginx:
 
    ```nginx
    location / {
        proxy_pass http://127.0.0.1:8742;
        proxy_http_version 1.1;
-       proxy_set_header Upgrade $http_upgrade;
-       proxy_set_header Connection "upgrade";
        proxy_set_header Host $host;
        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
        proxy_set_header X-Forwarded-Proto $scheme;

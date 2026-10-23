@@ -161,7 +161,7 @@ function requireAuth(req, res, next) {
   next();
 }
 
-// Reject cross-site requests that carry our cookie (POSTs and WebSocket upgrades).
+// Reject cross-site requests that carry our cookie (POSTs, and the player's video stream).
 function sameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;

@@ -1,7 +1,6 @@
 const path = require('path');
 const fs = require('fs');
 const express = require('express');
-const { WebSocketServer } = require('ws');
 const store = require('./store');
 const plex = require('./plextv');
 const auth = require('./auth');
@@ -153,25 +152,6 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
   },
 }));
 
-// ---------- WebSocket: /ws/video ----------
-
-const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false }); // MPEG1 doesn't compress
-// A car that drops off the network without closing (a tunnel, a garage) would keep its
-// ffmpeg, its read from Plex and its share of the budget until TCP gave up, ~15 min.
-// Every 20 s each socket is pinged; one that didn't answer the last ping is closed.
-const heartbeat = setInterval(() => {
-  for (const ws of wss.clients) {
-    if (ws.alive === false) { ws.terminate(); continue; }
-    ws.alive = false;
-    ws.ping();
-  }
-}, 20000);
-heartbeat.unref();
-wss.on('connection', (ws) => {
-  ws.alive = true;
-  ws.on('pong', () => { ws.alive = true; });
-});
-
 // Streams wait for the iGPU check (a second or so), so the first car isn't told MPEG-1.
 const probed = stream.probe();
 const server = app.listen(PORT, HOST, async () => {
@@ -185,21 +165,6 @@ const server = app.listen(PORT, HOST, async () => {
   if (store.state.owner) console.log(`Claimed by ${store.state.owner.username}`);
   else console.log('Unclaimed: the Plex server owner\'s first sign-in will claim FSP.');
   console.log(`Frunk Watch Party partner API: ${partner.enabled() ? 'on' : 'off (no PARTNER_SECRET)'}`);
-});
-
-server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url, 'http://x');
-  const found = url.pathname === '/ws/video' && auth.sameOrigin(req) && auth.sessionFromReq(req);
-  if (!found) {
-    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-    return socket.destroy();
-  }
-  wss.handleUpgrade(req, socket, head, (ws) => {
-    stream.handleVideo(ws, url.searchParams, found.sid, found.s).catch((e) => {
-      console.error('[ws]', e);
-      try { ws.close(1011); } catch (err) { /* closed */ }
-    });
-  });
 });
 
 function shutdown() {

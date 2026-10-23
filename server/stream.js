@@ -1,11 +1,12 @@
 // ffmpeg pipelines: a Plex part → H.264 (iGPU) or MPEG-1 video with MP2 sound in one
-// MPEG-TS, over a WebSocket to the player or into a shared Watch Party stream
+// MPEG-TS, over HTTP straight to the player or into a shared Watch Party stream
 // (broadcast.js). JSMpeg draws it on a canvas, which Drive mode can't pause. ffmpeg
 // reads the file straight from Plex over HTTP with the user's own token.
 const express = require('express');
 const { spawn } = require('child_process');
 const plex = require('./plextv');
 const library = require('./library');
+const auth = require('./auth');
 
 // The stream budget, in H.264 canvas streams (~0.06 core each: decode and encode both on
 // the iGPU). An MPEG-1 stream (the fallback for cars that can't decode H.264) costs about
@@ -118,8 +119,9 @@ function slot(sid) {
 function kill(proc) {
   if (!proc || proc.exitCode !== null || proc.signalCode !== null || proc.stopping) return;
   proc.stopping = true;
-  // ffmpeg blocked on a full stdout pipe never sees SIGTERM; closing the pipe makes the write fail.
-  proc.stdout.destroy();
+  // ffmpeg blocked on a full stdout pipe never sees SIGTERM; closing the pipe makes the
+  // write fail. (Writing into a connection, it's SIGKILLed below if need be.)
+  if (proc.stdout) proc.stdout.destroy();
   try { proc.kill('SIGTERM'); } catch (e) { /* already gone */ }
   setTimeout(() => {
     if (proc.exitCode === null && proc.signalCode === null) try { proc.kill('SIGKILL'); } catch (e) { /* gone */ }
@@ -150,11 +152,19 @@ function inputArgs(src, token, offset) {
   ];
 }
 
-function runFfmpeg(label, args) {
-  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+const QUIET_EXIT = /Broken pipe|Error muxing a packet|Error writing trailer|Error closing file|Last message repeated/;
+
+function runFfmpeg(label, args, out = 'pipe') {
+  const proc = spawn('ffmpeg', args, { stdio: ['ignore', out, 'pipe'] });
   let errs = 0;
+  let partial = '';
   proc.stderr.on('data', (d) => {
-    if (!proc.stopping && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${d}`);
+    const lines = (partial + d).split('\n');
+    partial = lines.pop(); // ffmpeg writes a line in pieces
+    for (const l of lines) {
+      // A car that leaves closes the connection under ffmpeg: that's not worth a log.
+      if (!proc.stopping && l && !QUIET_EXIT.test(l) && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${l}\n`);
+    }
   });
   proc.on('error', (e) => console.error(`[ffmpeg ${label}] spawn failed: ${e.message}`));
   return proc;
@@ -167,7 +177,7 @@ function clampOffset(v, duration) {
 
 // ---------- starting streams (shared by the player and the Frunk partner API) ----------
 
-// Video into a sink (a WebSocket for the player, or a shared Watch Party broadcast).
+// Video into a sink (the player's HTTP response, or a shared Watch Party broadcast).
 // sid: one video per sid, a new one replaces the old. opts.audio: put MP2 audio in the
 // same stream (JSMpeg then plays both in sync, and one ffmpeg reads the file instead of
 // two). Throws { status } when it can't start.
@@ -196,18 +206,6 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   console.log(`[stream] video ${session.username} id=${id} q=${q} ${codec} from ${src.videoCodec}${src.hdr ? ' HDR' : ''} at ${offset.toFixed(1)}s (${useHw ? 'vaapi' : 'software'} decode)`);
   const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
-}
-
-// The player's video WebSocket: /ws/video?id=&q=&codec=&offset=, sound included.
-async function handleVideo(ws, query, sid, session) {
-  const id = query.get('id');
-  if (!library.isKey(id)) return ws.close(4400, 'Bad id');
-  try {
-    await startVideo(wsSink(ws), sid, session, id, qualityOf(query.get('q')), query.get('offset'),
-      { codec: query.get('codec'), audio: true });
-  } catch (e) {
-    try { ws.close(e.status === 429 ? 4429 : 4404, e.status === 429 ? 'Too many streams' : 'Not available'); } catch (err) { /* closed */ }
-  }
 }
 
 // Codecs the Alder Lake-N iGPU decodes; anything else goes straight to software.
@@ -269,52 +267,62 @@ function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1') {
   ];
 }
 
-// Sinks: where video goes. write() returns false when the reader is behind (on a slow
-// LTE link, stop reading ffmpeg instead of buffering without limit); onDrain says when
-// to carry on.
-function wsSink(ws) {
-  let timer = null;
+// Sinks: where video goes. A sink with output() is a connection ffmpeg writes into
+// itself; otherwise ffmpeg's output is handed to write(), which returns false when the
+// reader is behind (stop reading ffmpeg instead of buffering without limit), and
+// onDrain says when to carry on.
+
+// The player's stream: an HTTP response whose connection becomes ffmpeg's stdout, so
+// the video never passes through Node (relaying it cost ~1.4% of a core per car, a fifth
+// of the stream). Its head is written by hand, without chunked encoding: the body is
+// the raw stream, ended by closing. A slow car just blocks ffmpeg's writes.
+function socketSink(res) {
+  const socket = res.socket;
+  let headed = false;
   return {
-    open: () => ws.readyState === ws.OPEN,
-    write(chunk) {
-      ws.send(chunk);
-      return ws.bufferedAmount <= 2 * 1024 * 1024;
+    open: () => !socket.destroyed,
+    output(fn) {
+      if (headed) return fn(socket);
+      headed = true;
+      socket.write('HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n', () => fn(socket));
     },
-    onDrain(fn) {
-      clearInterval(timer);
-      timer = setInterval(() => {
-        if (ws.bufferedAmount < 512 * 1024) { clearInterval(timer); timer = null; fn(); }
-      }, 100);
-    },
-    onClose: (fn) => ws.on('close', fn),
-    offClose: (fn) => ws.off('close', fn),
-    end() {
-      clearInterval(timer);
-      try { ws.close(1000, 'End'); } catch (e) { /* closed */ }
-    },
+    onClose: (fn) => res.on('close', fn),
+    offClose: (fn) => res.off('close', fn),
+    end: () => socket.destroy(),
   };
 }
 
 // Runs one ffmpeg into the sink. If it dies before sending anything and a fallback is
 // given (GPU pipeline failed on this file), retry once with the software pipeline.
 function pipeVideo(sink, sid, id, args, fallback) {
-  const proc = runFfmpeg(`video ${id}`, args);
+  if (sink.output) return sink.output((out) => runVideo(sink, sid, id, args, fallback, out));
+  runVideo(sink, sid, id, args, fallback, 'pipe');
+}
+function runVideo(sink, sid, id, args, fallback, out) {
+  if (!sink.open()) return release(sid, null);
+  const proc = runFfmpeg(`video ${id}`, args, out);
+  const started = Date.now();
   slot(sid).video = proc;
   let sent = 0;
-  proc.stdout.on('data', (chunk) => {
-    if (!sink.open()) return;
-    sent += chunk.length;
-    if (!sink.write(chunk)) {
-      proc.stdout.pause();
-      sink.onDrain(() => proc.stdout.resume());
-    }
-  });
+  if (proc.stdout) {
+    proc.stdout.on('data', (chunk) => {
+      if (!sink.open()) return;
+      sent += chunk.length;
+      if (!sink.write(chunk)) {
+        proc.stdout.pause();
+        sink.onDrain(() => proc.stdout.resume());
+      }
+    });
+  }
   const stop = () => kill(proc);
   sink.onClose(stop);
   proc.on('close', (code) => {
     release(sid, proc);
     sink.offClose(stop);
-    if (code !== 0 && !sent && fallback && !proc.stopping && sink.open() && slot(sid).video === null) {
+    // Writing into the connection itself, Node can't count what went out; a GPU failure
+    // shows within a second or two, before ffmpeg has written a thing.
+    const nothingSent = proc.stdout ? !sent : Date.now() - started < 5000;
+    if (code !== 0 && nothingSent && fallback && !proc.stopping && sink.open() && slot(sid).video === null) {
       console.log(`[stream] vaapi failed for id=${id}; retrying in software`);
       return pipeVideo(sink, sid, id, fallback(), null);
     }
@@ -334,6 +342,14 @@ const wrap = (fn) => (req, res) =>
   });
 
 const router = express.Router();
+
+// The player's video, sound included: /api/video?id=&q=&codec=&offset=.
+router.get('/video', wrap(async (req, res) => {
+  if (!auth.sameOrigin(req)) return res.status(403).json({ error: 'Bad origin' });
+  if (!library.isKey(req.query.id)) return res.status(400).json({ error: 'Bad id' });
+  await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
+    { codec: req.query.codec, audio: true });
+}));
 
 // What the player needs before starting: title, duration, resume point, next episode.
 router.get('/play/:id', wrap(async (req, res) => {
@@ -388,7 +404,7 @@ function killAll() {
 }
 
 module.exports = {
-  router, handleVideo, killAll, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
+  router, killAll, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
   canvasCodecs: () => canvasCodecs,
   _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse },
 };
