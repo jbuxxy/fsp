@@ -50,14 +50,16 @@ It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-vid
 
 ### Server load
 
-Measured on an Intel N150 mini PC (Alder Lake-N iGPU), 720p H.264 streams, with a Plex hardware transcode running alongside:
+About **7% of one CPU core per car stream**, sound included, flat as streams are added: the iGPU does the decoding, scaling and encoding. Measured on an Intel N150 mini PC (Alder Lake-N iGPU), 720p H.264 streams from an HEVC film, each a separate encode:
 
-| Streams | Kept real time | FSP CPU |
+| Streams at once | FSP CPU in all | Per stream |
 |---|---|---|
-| 2 | 2/2 | 20% of one core |
-| 6 | 6/6 | 48% |
-| 8 | 8/8 | 70% |
-| 10 | 7/10 (the iGPU driver refuses new jobs) | 63% |
+| 1 | 7% of one core | 7.1% |
+| 2 | 14% | 6.8% |
+| 4 | 26% | 6.6% |
+| 6 | 43% | 7.1% |
+
+The iGPU itself tops out at about 8 such streams alongside a Plex hardware transcode; beyond that its driver refuses new jobs.
 
 `MAX_STREAMS` sets the limit (counted in H.264 streams; an MPEG-1 stream counts as 6). A Watch Party counts once, however many cars are in it.
 
