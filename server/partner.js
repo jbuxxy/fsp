@@ -49,6 +49,28 @@ router.get('/party', wrap(async (req, res) => {
   await broadcast.join(res, key, req.session, id, pos, { codec: req.query.codec, q: stream.qualityOf(req.query.q) });
 }));
 
+// A car's ticket to that same stream, fetched straight from FSP's public address
+// (/car/:ticket) instead of through Frunk, which then has no video to pass on. It holds
+// the host's Plex key on this side, works once, and only for a minute.
+const TICKET_MS = 60000;
+const tickets = new Map(); // ticket -> { session, id, key, pos, codec, q, exp }
+router.post('/ticket', express.json({ limit: '4kb' }), (req, res) => {
+  const { id, key, pos, codec, q } = req.body || {};
+  if (!library.isKey(id) || !/^[\w:.-]{1,120}$/.test(String(key || ''))) return res.status(400).end();
+  const now = Date.now();
+  for (const [t, v] of tickets) if (v.exp < now) tickets.delete(t);
+  const ticket = crypto.randomBytes(18).toString('base64url');
+  tickets.set(ticket, { session: req.session, id: String(id), key: String(key), pos: Number(pos) || 0, codec, q: stream.qualityOf(q), exp: now + TICKET_MS });
+  res.json({ ticket });
+});
+// The stream behind a ticket (once), or null.
+function redeem(ticket) {
+  const t = tickets.get(String(ticket || ''));
+  if (!t) return null;
+  tickets.delete(String(ticket));
+  return t.exp >= Date.now() ? t : null;
+}
+
 // The libraries FSP shows for this key (the same Plex libraries minus a copy, like a
 // 4K library whose titles all have a smaller version), so Frunk's FSP tab matches.
 router.get('/sections', wrap(async (req, res) => {
@@ -75,4 +97,4 @@ router.post('/note', express.json({ limit: '16kb' }), (req, res) => {
 
 router.get('/stats', (req, res) => res.json({ max: stream.MAX_STREAMS, parties: broadcast.stats() }));
 
-module.exports = { router, enabled: () => !!SECRET };
+module.exports = { router, redeem, enabled: () => !!SECRET };

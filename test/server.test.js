@@ -169,3 +169,29 @@ test('a library listing is fetched once, however many ask at the same time', asy
   assert.deepEqual(lists[0].map((s) => s.title), ['Movies', 'TV Shows'], 'not the 4K copy');
   for (const id of [1, 2, 3]) assert.equal(plex.hits[`/library/sections/${id}/all`], 1);
 });
+
+test('car tickets: Frunk gets one over the LAN, the car streams straight from FSP with it, once', async (t) => {
+  const { srv } = await setup(t);
+  const ticket = (headers) => fetch(`${srv.base}/partner/ticket`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ id: '10', key: 'TIX:1:1', pos: 5, codec: 'h264', q: '480' }),
+  });
+  assert.equal((await ticket({})).status, 404, 'not without the secret');
+  assert.equal((await ticket(partner('server-owner', { 'x-forwarded-for': '203.0.113.9' }))).status, 404, 'not through the proxy');
+  const { ticket: tk } = await json(ticket(partner()));
+  assert.match(tk, /^[\w-]{20,}$/);
+
+  // The car: no cookie, no secret, from another site; it may read where the stream starts.
+  const car = await fetch(`${srv.base}/car/${tk}`, { headers: { origin: 'https://frunk.example' } });
+  assert.equal(car.status, 200);
+  assert.equal(car.headers.get('content-type'), 'video/mp2t');
+  assert.equal(car.headers.get('access-control-allow-origin'), '*');
+  assert.match(car.headers.get('access-control-expose-headers'), /X-Stream-Pos/i);
+  assert.ok(car.headers.get('x-stream-pos'));
+  assert.ok((await readFor(car, { bytes: 2000, ms: 3000 })) >= 2000);
+  const [run] = streams(srv);
+  assert.equal(run[run.indexOf('-c:v') + 1], 'h264_vaapi');
+
+  assert.equal((await fetch(`${srv.base}/car/${tk}`)).status, 404, 'a ticket works once');
+  assert.equal((await fetch(`${srv.base}/car/made-up-ticket`)).status, 404);
+});

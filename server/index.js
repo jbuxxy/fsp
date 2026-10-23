@@ -31,6 +31,18 @@ app.get('/healthz', (req, res) => res.send('ok'));
 app.use('/auth', auth.router);
 // Frunk Watch Party (server to server, LAN only, shared secret): see partner.js
 app.use('/partner', partner.router);
+// A Watch Party car's stream, straight from here with a ticket Frunk got for it (partner.js
+// /ticket). Frunk's page fetches it from another origin; the ticket is the only key.
+app.get('/car/:ticket', async (req, res) => {
+  const t = partner.redeem(req.params.ticket);
+  if (!t) return res.status(404).end();
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'X-Stream-Pos' });
+  try {
+    await broadcast.join(res, t.key, t.session, t.id, t.pos, { codec: t.codec, q: t.q });
+  } catch (e) {
+    if (!res.headersSent) res.status(e.status === 429 ? 429 : 502).json({ error: e.status === 429 ? 'Too many streams' : 'Not available' });
+  }
+});
 
 const api = express.Router();
 api.use((req, res, next) => {
