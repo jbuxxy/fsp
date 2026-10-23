@@ -42,6 +42,7 @@
   .hist li{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.05);color:#d4d4dc}
   .hist li:last-child{border-bottom:0}
   .hist .when{color:var(--muted)}
+  .codec{min-width:150px;flex:1 1 150px}
   .empty{color:var(--muted);background:var(--card);border:1px dashed var(--line);border-radius:18px;padding:22px;margin-top:14px}
 </style>
 </head>
@@ -54,12 +55,15 @@
 <div id="cars"></div>
 
 <h2>This car</h2>
-<div class="sub">Run it in Park. Plays 15 s of H.264 at 720p, then 480p, and shows what this car keeps up with.</div>
+<div class="sub">Run it in Park. Plays 15 s of FSP's H.264 at 720p, then 480p, then checks which of your files this car could play as they are (no re-encoding on the server) and how fast it decodes them.</div>
 <div class="row">
   <div class="tile"><div class="k">Graphics</div><div class="v" id="gpu">…</div></div>
   <div class="tile"><div class="k">Default quality</div><div class="v" id="tier">…</div></div>
   <div class="tile"><div class="k">H.264 decoder</div><div class="v" id="dec">…</div></div>
 </div>
+<h2>What this browser can decode</h2>
+<div class="sub">As its WebCodecs reports it. "Hardware" is what makes playing a file as-is cheap for the car.</div>
+<div class="row" id="matrix"></div>
 <button id="go" disabled>Start the check</button>
 <canvas id="c" hidden></canvas>
 <div id="log"></div>
@@ -105,7 +109,8 @@
   }
   function decoderName(n) {
     if (n.kind === 'car-check') return n.verdict === 'mpeg1' ? 'Too slow for H.264' : 'H.264 ' + n.verdict;
-    var dec = n.decoder === 'webcodecs' ? 'hardware' : n.decoder === 'wasm' ? 'WebAssembly' : 'MPEG-1';
+    // WebCodecs can be the GPU or software (the car check's decode list says which).
+    var dec = n.decoder === 'webcodecs' ? 'WebCodecs' : n.decoder === 'wasm' ? 'WebAssembly' : 'MPEG-1';
     return (n.codec === 'h264' ? 'H.264 ' : 'MPEG-1 ') + (n.quality ? n.quality + 'p' : '') + (n.codec === 'h264' ? ' · ' + dec : '');
   }
   // Frame rate it managed, against what it needed.
@@ -165,6 +170,18 @@
       var soundOk = played && (played.sound === 'running' || played.sound === 'playing');
       fact('Sound', !played ? 'Not known yet' : soundOk ? 'Playing' : 'Not playing (' + (played.sound || '?') + ')', !played ? '' : soundOk ? 'ok' : 'bad');
       fact('Last seen', ago(latest.at) + (latest.title ? ' · ' + latest.title : ''));
+      // Files it could play as they are: from its latest car check, else what its notes say it can decode.
+      var check = list.filter(function (n) { return n.kind === 'car-check' && n.passthrough; })[0];
+      var said = list.filter(function (n) { return n.decodes; })[0];
+      if (check) {
+        var names = { h264: 'H.264', hevc: 'HEVC', hevc10: 'HEVC 10-bit' };
+        fact('Plays as-is', Object.keys(check.passthrough).map(function (k) {
+          var r = check.passthrough[k]; return names[k] + (r.ok ? ' ' + r.fps + ' fps' : ' ✗');
+        }).join(' · ') || 'Nothing');
+      } else if (said) {
+        var d = typeof said.decodes === 'string' ? said.decodes : Object.keys(said.decodes).map(function (k) { return k + ':' + said.decodes[k]; }).join(' ');
+        fact('Can decode', d.split(' ').filter(function (x) { return !/:no$/.test(x); }).join(' · ') || 'Only FSP\'s own H.264');
+      }
       card.appendChild(facts);
 
       var det = el('details'), sum = el('summary', null, 'History (' + list.length + ')');
@@ -206,12 +223,95 @@
   $('gpu').textContent = chip(report.gpu);
   $('tier').textContent = report.tier === 'new' ? '720p (newer car)' : report.tier === 'old' ? '480p (older car)' : '480p (unknown car)';
 
+  var LABELS = { 'avc-base': 'H.264 Baseline', 'avc-main': 'H.264 Main', 'avc-high': 'H.264 High', 'avc-high41': 'H.264 High 4.1',
+    'hevc': 'HEVC', 'hevc-10': 'HEVC 10-bit', 'vp9': 'VP9', 'av1': 'AV1' };
+  H264.decodeMatrix().then(function (m) {
+    report.decodes = m;
+    var row = $('matrix');
+    if (!Object.keys(m).length) { row.appendChild(el('div', 'tile', 'No WebCodecs in this browser: it can only play what FSP re-encodes.')); return; }
+    Object.keys(LABELS).forEach(function (k) {
+      var t = el('div', 'tile codec');
+      t.appendChild(el('div', 'k', LABELS[k]));
+      t.appendChild(el('div', 'v ' + (m[k] === 'hardware' ? 'ok' : m[k] === 'software' ? 'warn' : 'bad'), m[k] === 'hardware' ? 'Hardware' : m[k] === 'software' ? 'Software' : 'No'));
+      row.appendChild(t);
+    });
+  });
+
+  // ---------- Playing a file as it is: decode speed of a 10 s copy, no re-encoding ----------
+  // Split a raw H.264/HEVC stream into frames at its access unit delimiters.
+  function accessUnits(buf, kind) {
+    var b = new Uint8Array(buf), starts = [];
+    for (var i = 0; i + 4 < b.length; i++) {
+      if (b[i] === 0 && b[i + 1] === 0 && (b[i + 2] === 1 || (b[i + 2] === 0 && b[i + 3] === 1))) {
+        var h = b[i + 2] === 1 ? i + 3 : i + 4;
+        var aud = kind === 'h264' ? (b[h] & 0x1f) === 9 : ((b[h] >> 1) & 0x3f) === 35;
+        if (aud) starts.push(i);
+        i = h;
+      }
+    }
+    var out = [];
+    for (var j = 0; j < starts.length; j++) out.push(b.subarray(starts[j], j + 1 < starts.length ? starts[j + 1] : b.length));
+    return out;
+  }
+  function isKey(au, kind) {
+    for (var i = 0; i + 4 < au.length; i++) { // HEVC puts parameter sets and SEI first, often kilobytes
+      if (au[i] === 0 && au[i + 1] === 0 && au[i + 2] === 1) {
+        var t = kind === 'h264' ? au[i + 3] & 0x1f : (au[i + 3] >> 1) & 0x3f;
+        if (kind === 'h264' ? t === 5 : t === 19 || t === 20 || t === 21) return true;
+      }
+    }
+    return false;
+  }
+  var CLIP_CODECS = { h264: H264.CODECS['avc-high'], hevc: H264.CODECS['hevc'], hevc10: H264.CODECS['hevc-10'] };
+  function passThrough(kind, sample) {
+    var bitstream = kind === 'h264' ? 'h264' : 'hevc';
+    return fetch('/api/probe/clip?id=' + sample.id, { credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) throw new Error('no clip (' + r.status + ')');
+      return r.arrayBuffer();
+    }).then(function (buf) {
+      var aus = accessUnits(buf, bitstream);
+      while (aus.length && !isKey(aus[0], bitstream)) aus.shift();
+      if (!aus.length) throw new Error('no keyframe in the clip');
+      return new Promise(function (resolve) {
+        var frames = 0, t0 = 0, failed = null;
+        var dec = new VideoDecoder({
+          output: function (f) { frames++; f.close(); },
+          error: function (e) { failed = e && e.message || 'decoder error'; },
+        });
+        try { dec.configure({ codec: CLIP_CODECS[kind] }); } catch (e) { return resolve({ ok: false, error: e.message }); }
+        t0 = performance.now();
+        aus.forEach(function (au, n) {
+          if (failed) return;
+          try { dec.decode(new EncodedVideoChunk({ type: n === 0 || isKey(au, bitstream) ? 'key' : 'delta', timestamp: n * 41708, data: au })); } catch (e) { failed = e.message; }
+        });
+        dec.flush().then(function () {
+          var secs = (performance.now() - t0) / 1000;
+          resolve({ ok: !failed && frames > 0, frames: frames, fps: +(frames / secs).toFixed(0), mbps: +((buf.byteLength * 8) / 10 / 1e6).toFixed(1), error: failed || undefined });
+        }, function (e) { resolve({ ok: false, frames: frames, error: failed || (e && e.message) }); });
+      });
+    }).catch(function (e) { return { ok: false, error: e.message }; });
+  }
+  function jpegSpeed(w, h) {
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    var g = c.getContext('2d');
+    for (var i = 0; i < 400; i++) { g.fillStyle = 'hsl(' + (i * 37 % 360) + ',70%,' + (30 + i % 40) + '%)'; g.fillRect(Math.random() * w, Math.random() * h, 60, 40); }
+    return new Promise(function (r) { c.toBlob(r, 'image/jpeg', 0.8); }).then(function (blob) {
+      if (!window.createImageBitmap) return null;
+      var t0 = performance.now(), n = 0;
+      return (function next() {
+        if (n >= 40) return +((performance.now() - t0) / n).toFixed(1);
+        n++;
+        return createImageBitmap(blob).then(function (bmp) { bmp.close && bmp.close(); return next(); });
+      })();
+    });
+  }
+
   var backend = null;
   H264.support().then(function (s) {
     report.webcodecs = s.webcodecs; report.wasm = s.wasm;
     backend = s.webcodecs ? 'webcodecs' : s.wasm ? 'wasm' : null;
-    $('dec').innerHTML = s.webcodecs ? '<span class="ok">Hardware (WebCodecs)</span>' : s.wasm ? '<span class="warn">WebAssembly</span>' : '<span class="bad">None (MPEG-1 only)</span>';
-    $('go').disabled = !backend;
+    $('dec').innerHTML = s.webcodecs ? '<span class="ok">WebCodecs</span>' : s.wasm ? '<span class="warn">WebAssembly</span>' : '<span class="bad">None (MPEG-1 only)</span>';
+    $('go').disabled = false;
   });
 
   // Something to play: the first title in Continue Watching (or the first home row).
@@ -244,9 +344,32 @@
     });
   }
 
+  // Which files this car could play as they are, and how fast it decodes them.
+  function passThroughChecks() {
+    if (!window.VideoDecoder) { log('\nNo WebCodecs: files can only play re-encoded by FSP.'); return Promise.resolve(); }
+    log('\nPlaying files as they are (decoding a 10 s copy of each):');
+    report.passthrough = {};
+    return fetch('/api/probe/samples', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (samples) {
+      var kinds = Object.keys(CLIP_CODECS).filter(function (k) { return samples[k]; });
+      return kinds.reduce(function (p, kind) {
+        return p.then(function () {
+          return passThrough(kind, samples[kind]).then(function (r) {
+            report.passthrough[kind] = r;
+            var name = { h264: 'H.264 High 1080p', hevc: 'HEVC 1080p', hevc10: 'HEVC 10-bit 1080p' }[kind];
+            log('  ' + name + ' (' + samples[kind].title + '): ' + (r.ok ? r.fps + ' fps decoded' + (r.fps >= 48 ? ' ✓' : r.fps >= 26 ? ' (just enough)' : ' (too slow)') : 'can\'t (' + (r.error || 'no frames') + ')'));
+          });
+        });
+      }, Promise.resolve());
+    });
+  }
+
   $('go').onclick = function () {
     $('go').disabled = true;
     $('log').textContent = '';
+    if (!backend) {
+      log('No H.264 decoder here: FSP plays MPEG-1 to this browser.');
+      return passThroughChecks().then(function () { return jpegChecks(); }).then(save);
+    }
     log('Finding a title to play…');
     pickTitle().then(function (item) {
       log('Playing "' + item.title + '" at 720p for 15 s…');
@@ -260,11 +383,25 @@
         var ok480 = report.runs[1].fellBehind === 0 && report.runs[1].fps >= 22;
         report.verdict = ok720 ? '720p' : ok480 ? '480p' : 'mpeg1';
         log('\nThis car: ' + (ok720 ? 'H.264 at 720p ✓' : ok480 ? 'H.264 at 480p ✓ (720p too heavy)' : 'too slow for H.264, so it will use MPEG-1'));
-        report.kind = 'car-check';
-        return fetch('/api/probe-report', { method: 'POST', body: JSON.stringify(report) });
       });
-    }).then(function () { log('Saved.'); loadCars(); }, function (e) { log('Something went wrong: ' + e.message); });
+    }).then(passThroughChecks).then(jpegChecks).then(save, function (e) { log('Something went wrong: ' + e.message); });
   };
+  function jpegChecks() {
+    log('\nJPEG pictures (another way to show video):');
+    report.jpeg = {};
+    return jpegSpeed(854, 480).then(function (a) {
+      report.jpeg['480'] = a;
+      return jpegSpeed(1280, 720).then(function (b) {
+        report.jpeg['720'] = b;
+        log('  480p: ' + (a == null ? 'not supported' : a + ' ms a picture') + ', 720p: ' + (b == null ? 'not supported' : b + ' ms a picture'));
+      });
+    });
+  }
+  function save() {
+    report.kind = 'car-check';
+    return fetch('/api/probe-report', { method: 'POST', body: JSON.stringify(report) })
+      .then(function () { log('Saved.'); loadCars(); }, function () { log("Couldn't save the result."); });
+  }
 })();
 </script>
 </body>

@@ -56,6 +56,57 @@ api.get('/admin/car-notes', (req, res) => {
   res.json(notes);
 });
 
+// ---------- the car check's pass-through test (owner only) ----------
+// A 1080p title of each kind the car might decode itself, from the libraries.
+const SAMPLE_KINDS = {
+  h264: (m) => m.videoCodec === 'h264' && /high/i.test(m.videoProfile || ''),
+  hevc: (m) => m.videoCodec === 'hevc' && /^main$/i.test(m.videoProfile || ''),
+  hevc10: (m) => m.videoCodec === 'hevc' && /main 10/i.test(m.videoProfile || ''),
+};
+api.get('/probe/samples', async (req, res) => {
+  if (!req.session.isOwner) return res.status(404).end();
+  const token = req.session.serverToken;
+  const found = {};
+  try {
+    const sections = ((await plex.pms('/library/sections', token)).MediaContainer || {}).Directory || [];
+    for (const s of sections.filter((d) => d.type === 'movie')) {
+      const list = ((await plex.pms(`/library/sections/${s.key}/all?X-Plex-Container-Start=0&X-Plex-Container-Size=300`, token)).MediaContainer || {}).Metadata || [];
+      for (const it of list) {
+        const m = (it.Media || [])[0] || {};
+        if (String(m.videoResolution) !== '1080') continue;
+        for (const [kind, fits] of Object.entries(SAMPLE_KINDS)) {
+          if (!found[kind] && fits(m)) found[kind] = { id: String(it.ratingKey), title: it.title, bitrate: m.bitrate };
+        }
+      }
+      if (Object.keys(found).length === Object.keys(SAMPLE_KINDS).length) break;
+    }
+  } catch (e) { /* whatever was found */ }
+  res.json(found);
+});
+// 10 s of a title's video copied as it is (no re-encoding), as a raw H.264 or HEVC
+// stream with a delimiter before each frame, for the page to feed its own decoder.
+api.get('/probe/clip', async (req, res) => {
+  if (!req.session.isOwner) return res.status(404).end();
+  if (!library.isKey(req.query.id)) return res.status(400).end();
+  let src;
+  try {
+    src = await stream.resolve(req.session, req.query.id, 720);
+  } catch (e) {
+    return res.status(404).end();
+  }
+  const kind = src.videoCodec === 'hevc' ? 'hevc' : src.videoCodec === 'h264' ? 'h264' : null;
+  if (!kind) return res.status(415).end();
+  const proc = require('child_process').spawn('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error', '-nostdin',
+    '-headers', `X-Plex-Token: ${req.session.serverToken}\r\n`, '-ss', '600', '-i', src.url, '-t', '10',
+    '-map', '0:V:0', '-an', '-sn', '-c:v', 'copy', '-bsf:v', `${kind}_mp4toannexb,${kind}_metadata=aud=insert`,
+    '-f', kind, '-',
+  ], { stdio: ['ignore', 'pipe', 'ignore'] });
+  res.set({ 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Codec': kind });
+  proc.stdout.pipe(res);
+  res.on('close', () => proc.kill('SIGKILL'));
+});
+
 // Reports from cars: the car check page (/probe/decode.html), the quiet note the canvas
 // player saves after a car's first minute and when it steps down, and upstream's probe.
 api.post('/probe-report', express.text({ type: '*/*', limit: '64kb' }), (req, res) => {
