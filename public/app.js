@@ -771,7 +771,7 @@
         if (p.stalled) { p.stalled = false; buffering(p, false); }
       }
     };
-    p.jsm = p.codec === 'h264' ? H264.createPlayer(url, opts) : new JSMpeg.Player(url, opts);
+    p.jsm = p.codec === 'h264' ? H264.createPlayer(url, opts) : new JSMpeg.Player(url, H264.soundOptions(opts));
     p.jsm.volume = vol;
   }
 
