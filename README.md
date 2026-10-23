@@ -70,20 +70,18 @@ Measured on an Intel N150 mini PC (Alder Lake-N iGPU), 720p H.264 streams, with 
 
 ## Quick start
 
-1. Clone the repo and create a data folder:
+1. Make a folder for FSP and its data:
 
    ```bash
-   git clone https://github.com/jbuxxy/fsp.git
-   cd fsp
-   mkdir -p data
+   mkdir -p fsp/data && cd fsp
    ```
 
-2. Create `docker-compose.yml` next to it (adjust the render group ID; `getent group render` shows it):
+2. Create `docker-compose.yml` in it (adjust the render group ID; `getent group render` shows it):
 
    ```yaml
    services:
      fsp:
-       build: .
+       image: ghcr.io/jbuxxy/fsp:stable
        container_name: fsp
        restart: unless-stopped
        network_mode: host            # reach Plex at 127.0.0.1:32400; FSP listens on :8742
@@ -104,9 +102,11 @@ Measured on an Intel N150 mini PC (Alder Lake-N iGPU), 720p H.264 streams, with 
 3. Start it:
 
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    docker logs fsp    # "iGPU H.264 encoding works…" when VA-API is set up right
    ```
+
+   **Images.** `:stable` is the latest release (one is cut each night when there are changes, versioned `YYYY.M.N`). `:latest` follows `main`. `:2026.10.1` and the like pin a release. To build from source instead, clone the repo and use `build: .` in place of `image:`.
 
 4. Point your reverse proxy at `http://<host>:8742`, with WebSockets on, buffering off and long timeouts. For nginx:
 
