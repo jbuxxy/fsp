@@ -25,7 +25,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="icon" type="image/svg+xml" href="/icon.svg?v=1">
+<link rel="icon" type="image/svg+xml" href="/icon.svg?v=2">
 <style>
 :root{
   --bg:#0b0b10; --bg-2:#12121a;
@@ -250,7 +250,9 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .p-title{flex:1; min-width:0}
 .p-title b{display:block; font-size:26px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .p-title span{color:#cfcfd8; font-size:18px}
-.p-mid{display:flex; align-items:center; justify-content:center; gap:clamp(30px,7vw,90px)}
+/* centered on the picture itself (the top and bottom bars differ in height, so not between them) */
+.p-mid{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:clamp(30px,7vw,90px); pointer-events:none}
+.p-mid > *{pointer-events:auto}
 .p-mid .icon-btn{width:88px; height:88px; font-size:40px; background:rgba(0,0,0,.45); border-color:rgba(255,255,255,.22)}
 .p-mid .big{width:128px; height:128px; font-size:60px; background:linear-gradient(135deg,var(--gold-2),var(--gold)); color:var(--gold-ink); border:0; box-shadow:0 14px 50px -6px rgba(229,160,13,.7)}
 .skip{position:relative}
