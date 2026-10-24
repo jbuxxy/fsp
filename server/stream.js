@@ -117,8 +117,9 @@ function slot(sid) {
 }
 
 function kill(proc) {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null || proc.stopping) return;
-  proc.stopping = true;
+  if (!proc || proc.stopping) return;
+  proc.stopping = true; // also once it's gone: what it said about the closed connection is moot
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
   // ffmpeg blocked on a full stdout pipe never sees SIGTERM; closing the pipe makes the
   // write fail. (Writing into a connection, it's SIGKILLed below if need be.)
   if (proc.stdout) proc.stdout.destroy();
@@ -152,8 +153,9 @@ function inputArgs(src, token, offset) {
   ];
 }
 
-// ffmpeg's errors, a line at a time, at most 20, until it's being stopped (a car that
-// leaves is noticed before ffmpeg hits the closed connection and complains).
+// ffmpeg's errors, a line at a time, at most 20. Each waits a second and is dropped if
+// ffmpeg was being stopped by then: a car that leaves (or seeks) can close the
+// connection under ffmpeg a moment before Node notices, and its complaint is moot.
 
 function runFfmpeg(label, args, out = 'pipe') {
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', out, 'pipe'] });
@@ -164,7 +166,8 @@ function runFfmpeg(label, args, out = 'pipe') {
     const lines = (partial + d).split('\n');
     partial = lines.pop().slice(-4096); // ffmpeg writes a line in pieces
     for (const l of lines) {
-      if (l && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${l}\n`);
+      if (!l || errs++ >= 20) continue;
+      setTimeout(() => { if (!proc.stopping) process.stderr.write(`[ffmpeg ${label}] ${l}\n`); }, 1000).unref();
     }
   });
   proc.on('error', (e) => console.error(`[ffmpeg ${label}] spawn failed: ${e.message}`));

@@ -210,8 +210,10 @@ test('car tickets: Frunk gets one over the LAN, the car streams straight from FS
   assert.equal(car.status, 200);
   assert.equal(car.headers.get('content-type'), 'video/mp2t');
   assert.equal(car.headers.get('access-control-allow-origin'), '*');
-  assert.match(car.headers.get('access-control-expose-headers'), /X-Stream-Pos/i);
-  assert.ok(car.headers.get('x-stream-pos'));
+  assert.match(car.headers.get('access-control-expose-headers'), /X-Stream-Pos, X-Stream-Q/i);
+  // A new stretch starts ahead of the party (by its start-up time), so its cars are in step.
+  assert.ok(Number(car.headers.get('x-stream-pos')) > 5.25);
+  assert.equal(car.headers.get('x-stream-q'), '480');
   assert.ok((await readFor(car, { bytes: 2000, ms: 3000 })) >= 2000);
   const [run] = streams(srv);
   assert.equal(run[run.indexOf('-c:v') + 1], 'h264_vaapi');

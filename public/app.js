@@ -165,6 +165,13 @@
   }
 
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+  // Once: forget step downs saved before October 2026's fix (pictures waiting for the
+  // sound were taken for a car falling behind, which stepped cars down to MPEG-1).
+  if (store('pd_reset') !== '1') {
+    store('pd_codec', '');
+    try { localStorage.removeItem('pd_q'); } catch (e) { /* no storage */ }
+    store('pd_reset', '1');
+  }
 
   // ---------- login ----------
 

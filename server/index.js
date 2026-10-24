@@ -35,7 +35,7 @@ app.use('/partner', partner.router);
 app.get('/car/:ticket', async (req, res) => {
   const t = partner.redeem(req.params.ticket);
   if (!t) return res.status(404).end();
-  res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'X-Stream-Pos' });
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'X-Stream-Pos, X-Stream-Q' });
   try {
     await broadcast.join(res, t.key, t.session, t.id, t.pos, { codec: t.codec, q: t.q });
   } catch (e) {

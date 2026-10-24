@@ -16,6 +16,15 @@ const MAX_BEHIND = 4 * 1024 * 1024; // a car this far behind is dropped; it reco
 
 const broadcasts = new Map(); // key -> broadcast
 
+// How long a new stretch takes to show its first picture (ffmpeg reading from Plex,
+// decoding, encoding), smoothed over recent ones. A stretch starts this far ahead of the
+// party's position, plus a little for the car's own buffering, so its cars are in step
+// with the party (and its phones) rather than a second or two behind. Measured from the
+// first stretch on (0.8-2 s here); a guess of 1 s until then.
+let startup = 1;
+let measured = false;
+const CAR_BUFFER = 0.25;
+
 // PTS (seconds) of a video PES starting in this TS packet, or null. With keyframe: also
 // whether that PES starts an H.264 keyframe (an SPS, NAL type 7, in its first bytes).
 function videoPes(pkt) {
@@ -38,6 +47,7 @@ function videoPes(pkt) {
 }
 
 function create(key, segment, startPos, codec, q) {
+  const created = Date.now();
   const b = {
     key, segment, startPos, codec, q, listeners: new Set(), bytes: 0, carry: Buffer.alloc(0),
     firstPts: null, lastPts: null, idle: null, closers: new Set(), ended: false,
@@ -73,7 +83,12 @@ function create(key, segment, startPos, codec, q) {
     const pes = videoPes(pkt);
     if (!pes) return false;
     if (pes.pts != null) {
-      if (b.firstPts == null) b.firstPts = pes.pts;
+      if (b.firstPts == null) {
+        b.firstPts = pes.pts;
+        const took = Math.min(4, Math.max(0.3, (Date.now() - created) / 1000));
+        startup = measured ? startup + (took - startup) / 4 : took;
+        measured = true;
+      }
       b.lastPts = pes.pts;
     }
     if (b.codec !== 'h264' || !pes.keyframe) return false;
@@ -143,6 +158,7 @@ function create(key, segment, startPos, codec, q) {
       'Cache-Control': 'no-store',
       'X-Accel-Buffering': 'no',
       'X-Stream-Pos': b.joinPosition().toFixed(3),
+      'X-Stream-Q': String(b.q), // the quality this car shares (a 720p car may get 480p)
     });
     const l = { res, started: false };
     startFromKeyframe(l);
@@ -179,7 +195,7 @@ async function join(res, key, session, id, pos, { codec = 'mpeg1', q = 720 } = {
     for (const o of [...broadcasts.values()]) {
       if (o.segment !== key && o.segment.split(':')[0] === party && !o.listeners.size) o.sink.end();
     }
-    b = create(full, key, Math.max(0, Number(pos) || 0), codec, q);
+    b = create(full, key, Math.max(0, Number(pos) || 0) + startup + CAR_BUFFER, codec, q);
     try {
       await stream.startVideo(b.sink, `party:${full}`, session, id, q, b.startPos, { audio: true, codec });
     } catch (e) {
