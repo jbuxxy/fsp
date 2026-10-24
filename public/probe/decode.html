@@ -27,7 +27,11 @@
   #log{margin-top:14px;white-space:pre-wrap;color:#cfcfd8;font-size:15px}
   .cars{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px;margin-top:14px}
   .car{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px 18px 12px}
-  .car-head{display:flex;align-items:center;gap:12px}
+  .car-head{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none}
+  .car-head::-webkit-details-marker{display:none}
+  .car-head::after{content:'';width:9px;height:9px;flex:none;margin-left:2px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-3px);transition:transform .15s}
+  .car[open] > .car-head::after{transform:rotate(-135deg) translateY(-3px)}
+  .car:not([open]){padding-bottom:18px}
   .avatar{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:rgba(229,160,13,.18);color:var(--gold2);flex:none}
   .who{flex:1;min-width:0} .who b{display:block;font-size:18px} .who span{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
   .pill{font-size:13px;font-weight:800;padding:5px 11px;border-radius:999px;white-space:nowrap}
@@ -36,8 +40,9 @@
   .facts .v{font-size:16px}
   .bar{height:8px;border-radius:8px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:6px}
   .bar i{display:block;height:100%}
-  details{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
-  summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600}
+  .hist-box{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+  .hist-box summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600}
+  .sync{display:block;color:var(--muted);font-size:13px;margin-top:2px}
   .hist{list-style:none;margin:8px 0 0;padding:0;font-size:14px}
   .hist li{padding:6px 0;border-bottom:1px solid rgba(255,255,255,.05);color:#d4d4dc}
   .hist li:last-child{border-bottom:0}
@@ -145,10 +150,12 @@
     });
     $('carsSub').textContent = order.length + ' car' + (order.length === 1 ? '' : 's') + ', ' + notes.length + ' note' + (notes.length === 1 ? '' : 's') + '. Newest first.';
     var grid = el('div', 'cars');
-    order.forEach(function (key) {
+    order.forEach(function (key, i) {
       var list = cars[key], latest = list[0], st = status(list), f = fpsOf(latest);
-      var card = el('div', 'car');
-      var head = el('div', 'car-head');
+      // Collapsible: the header row alone, tap for the rest; the newest car starts open.
+      var card = el('details', 'car');
+      if (i === 0) card.open = true;
+      var head = el('summary', 'car-head');
       head.appendChild(el('div', 'avatar', String(latest.user || '?').charAt(0).toUpperCase()));
       var who = el('div', 'who');
       who.appendChild(el('b', null, latest.user || 'Someone'));
@@ -184,7 +191,7 @@
       }
       card.appendChild(facts);
 
-      var det = el('details'), sum = el('summary', null, 'History (' + list.length + ')');
+      var det = el('details', 'hist-box'), sum = el('summary', null, 'History (' + list.length + ')');
       det.appendChild(sum);
       var ul = el('ul', 'hist');
       list.forEach(function (n) {
@@ -193,6 +200,15 @@
         var what = n.kind === 'car-check' ? 'Car check: ' + (n.runs || []).map(function (r) { return r.q + 'p ' + r.fps + ' fps' + (r.fellBehind ? ' (fell behind)' : ''); }).join(', ')
           : (n.why === 'stepped down' ? 'Stepped down from ' : 'Played ') + decoderName(n) + ', ' + fpsOf(n).got + ' fps' + (n.title ? ' · ' + n.title : '');
         li.appendChild(document.createTextNode(what));
+        // How the picture/sound sync stood when the note was made (newer notes).
+        if (n.soundLead != null || n.waiting != null) {
+          li.appendChild(el('span', 'sync', [
+            n.soundLead != null && 'sound ' + n.soundLead + ' ms ahead',
+            n.waiting != null && n.waiting + ' pictures waiting' + (n.due != null ? ', ' + n.due + ' due' : ''),
+            n.decodeMs != null && 'decode ' + n.decodeMs + ' ms',
+            n.clockStalled && 'sound clock stalled',
+          ].filter(Boolean).join(' · ')));
+        }
         ul.appendChild(li);
       });
       det.appendChild(ul);
