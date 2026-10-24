@@ -188,12 +188,16 @@
     card.appendChild(el('div', { class: 'brand-sub', text: 'Front Seat Plex (Supervised)' }));
     card.appendChild(el('p', { text: 'Enjoy your drive. Vroom vroom 🚗' }));
     if (err) card.appendChild(el('div', { class: 'err', text: err }));
-    // The car signs in with a code from your phone (no typing on the car screen),
-    // like a streaming stick. A phone signs in directly; desktops get both.
+    // The car signs in with a code from your phone (no typing on the car screen), like a
+    // streaming stick, shown straight away: sending the car's browser off to Plex's site
+    // could leave it on Plex (fullscreen, if Frunk had gone fullscreen) and fail to come
+    // back. A phone signs in directly; desktops get both.
     var plexBtn = function (cls) { return el('a', { class: 'btn btn-xl ' + cls, href: '/auth/login' }, icon('play'), 'Sign in with Plex'); };
     var codeBtn = function (cls) { return el('button', { class: 'btn btn-xl ' + cls, onclick: function () { linkFlow(card); } }, icon('phone'), 'Use a code from my phone'); };
-    if (IS_TESLA) { card.appendChild(codeBtn('btn-gold')); card.appendChild(plexBtn('btn-glass')); }
-    else if (IS_TOUCH) card.appendChild(plexBtn('btn-gold'));
+    if (IS_TESLA) {
+      if (!err) return linkFlow(card);
+      card.appendChild(codeBtn('btn-gold')); // after an error: say so, then a fresh code on a tap
+    } else if (IS_TOUCH) card.appendChild(plexBtn('btn-gold'));
     else { card.appendChild(plexBtn('btn-gold')); card.appendChild(codeBtn('btn-glass')); }
     card.appendChild(el('div', { class: 'waiting', style: 'margin-top:28px', text: 'Anyone with access to this Plex server can sign in.' }));
   }
@@ -208,7 +212,7 @@
       card.appendChild(el('div', { class: 'link-url', text: 'plex.tv/link' }));
       card.appendChild(el('div', { class: 'code' }, String(r.code).split('').map(function (c) { return el('span', { text: c }); })));
       card.appendChild(el('div', { class: 'waiting' }, el('div', { class: 'spin' }), 'Waiting for you to enter the code…'));
-      card.appendChild(el('button', { class: 'btn btn-glass', style: 'margin-top:26px', onclick: function () { showLogin(); } }, icon('back'), 'Back'));
+      card.appendChild(el('button', { class: 'btn btn-glass', style: 'margin-top:26px', onclick: function () { showLogin(); } }, icon('back'), IS_TESLA ? 'New code' : 'Back'));
       var started = Date.now();
       (function poll() {
         linkPoll = setTimeout(function () {
