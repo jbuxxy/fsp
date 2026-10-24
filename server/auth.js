@@ -188,11 +188,15 @@ async function beginPin(req, res, strong) {
   const pid = newId();
   pending.set(pid, { pinId: pin.id, code: pin.code, exp: Date.now() + PENDING_TTL_MS });
   setCookie(req, res, PENDING_COOKIE, pid, PENDING_TTL_MS);
-  return pin;
+  return { ...pin, pid };
 }
 
+// The sign-in in progress: by this browser's cookie, or (coming back from Plex) by the
+// id in the return address. On a phone, Plex's login can hand over to the Plex app or
+// another browser and come back there, without the cookie; that said "Sign-in expired"
+// and worked on a second try. The id is random, works once, and only for 10 minutes.
 function takePending(req) {
-  const pid = parseCookies(req.headers.cookie)[PENDING_COOKIE];
+  const pid = parseCookies(req.headers.cookie)[PENDING_COOKIE] || (typeof req.query.p === 'string' && req.query.p);
   const p = pid && pending.get(pid);
   if (!p || p.exp < Date.now()) return null;
   return { pid, ...p };
@@ -219,7 +223,7 @@ router.use((req, res, next) => {
 router.get('/login', async (req, res) => {
   try {
     const pin = await beginPin(req, res, true);
-    res.redirect(plex.authUrl(pin.code, baseUrl(req) + '/auth/callback'));
+    res.redirect(plex.authUrl(pin.code, baseUrl(req) + '/auth/callback?p=' + encodeURIComponent(pin.pid)));
   } catch (e) {
     res.redirect('/?error=' + encodeURIComponent(userMessage(e)));
   }

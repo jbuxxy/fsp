@@ -16,6 +16,21 @@ const json = async (r) => (await r).json();
 const party = (srv, q) => fetch(`${srv.base}/partner/party?${new URLSearchParams({ id: '10', pos: '5', q: '480', ...q })}`, { headers: partner() });
 const streams = (srv) => srv.ffmpeg().filter((a) => !a.includes('null')); // not the startup probe
 
+test("Plex sign-in that comes back in another browser (no cookie) still signs in, once", async (t) => {
+  const plex = await fakePlex();
+  const srv = await startFsp(plex);
+  t.after(() => Promise.all([srv.stop(), plex.close()]));
+  const start = await fetch(`${srv.base}/auth/login`, { redirect: 'manual' });
+  const forward = new URLSearchParams(start.headers.get('location').split('#?')[1]).get('forwardUrl');
+  assert.match(forward, /\/auth\/callback\?p=[\w-]+$/);
+  plex.next = 'friend-tv'; // signed in at app.plex.tv
+  const back = await fetch(forward.replace(/^https?:\/\/[^/]+/, srv.base), { redirect: 'manual' });
+  assert.equal(back.headers.get('location'), '/');
+  assert.match(back.headers.get('set-cookie') || '', /pd_sid=/);
+  const again = await fetch(forward.replace(/^https?:\/\/[^/]+/, srv.base), { redirect: 'manual' });
+  assert.match(decodeURIComponent(again.headers.get('location')), /Sign-in expired/, 'works once');
+});
+
 test("signing in: the Plex server's owner claims FSP, people it's shared with get in, others don't", async (t) => {
   const { plex, srv } = await setup(t, { claimed: false });
   async function signIn(token) {
