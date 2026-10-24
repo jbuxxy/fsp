@@ -216,7 +216,12 @@
       card.appendChild(el('div', { class: 'link-url', text: 'plex.tv/link' }));
       card.appendChild(el('div', { class: 'code' }, String(r.code).split('').map(function (c) { return el('span', { text: c }); })));
       card.appendChild(el('div', { class: 'waiting' }, el('div', { class: 'spin' }), 'Waiting for you to enter the code…'));
+      // The code signs in whichever Plex account the phone is signed in to (a phone on a
+      // second Plex account got 'no access' though the car's own Plex login had it).
+      card.appendChild(el('div', { class: 'code-hint', text: 'It signs in the Plex account your phone is signed in to.' }));
       card.appendChild(el('button', { class: 'btn btn-glass', style: 'margin-top:26px', onclick: function () { showLogin(); } }, icon('back'), IS_TESLA ? 'New code' : 'Back'));
+      // A car already signed in to Plex (plex.tv in this browser) can just use that.
+      if (IS_TESLA) card.appendChild(el('div', null, el('a', { class: 'alt-signin', href: '/auth/login' }, 'Already signed in to Plex in this car? Sign in here')));
       var started = Date.now();
       (function poll() {
         linkPoll = setTimeout(function () {
