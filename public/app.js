@@ -180,6 +180,7 @@
   function showLogin(err) {
     closePlayer();
     clearTimeout(linkPoll);
+    linkSeq++; // a code still being fetched is for a screen that's gone
     me = null;
     app.innerHTML = '';
     var card = el('div', { class: 'login-card' });
@@ -202,10 +203,13 @@
     card.appendChild(el('div', { class: 'waiting', style: 'margin-top:28px', text: 'Anyone with access to this Plex server can sign in.' }));
   }
 
+  var linkSeq = 0;
   function linkFlow(card) {
+    var mine = ++linkSeq; // a newer code request overtakes this one
     card.innerHTML = '';
     card.appendChild(el('div', { class: 'waiting' }, el('div', { class: 'spin' }), 'Getting a code…'));
     api('/auth/link', { method: 'POST' }).then(function (r) {
+      if (mine !== linkSeq) return;
       card.innerHTML = '';
       card.appendChild(el('div', { class: 'logo' }, el('div', { class: 'logo-mark' }, icon('phone'))));
       card.appendChild(el('p', { style: 'margin-bottom:6px' }, 'On your phone, go to'));
@@ -216,7 +220,8 @@
       var started = Date.now();
       (function poll() {
         linkPoll = setTimeout(function () {
-          api('/auth/link/status').then(function (s) {
+          if (mine !== linkSeq) return;
+          api('/auth/link/status?p=' + encodeURIComponent(r.id)).then(function (s) {
             if (s.ok) return location.replace('/');
             if (s.error) return showLogin(s.error);
             if (s.expired || Date.now() - started > 9 * 60 * 1000) return showLogin('That code expired. Grab a fresh one.');
@@ -1171,7 +1176,9 @@
       renderShell();
       route();
     }).catch(function (e) {
-      if (!me) showLogin(err || (e.message === 'Signed out' ? null : e.message));
+      // Signed out: api() has shown the sign-in already (showing it twice started two
+      // car codes, and the one on screen wasn't always the one being checked).
+      if (!me && (err || e.message !== 'Signed out')) showLogin(err || e.message);
     });
   })();
 })();

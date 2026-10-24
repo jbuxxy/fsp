@@ -196,7 +196,9 @@ async function beginPin(req, res, strong) {
 // another browser and come back there, without the cookie; that said "Sign-in expired"
 // and worked on a second try. The id is random, works once, and only for 10 minutes.
 function takePending(req) {
-  const pid = parseCookies(req.headers.cookie)[PENDING_COOKIE] || (typeof req.query.p === 'string' && req.query.p);
+  // The id asked for wins over the cookie: the car checks the very code it shows, even
+  // if another sign-in started in this browser since.
+  const pid = (typeof req.query.p === 'string' && req.query.p) || parseCookies(req.headers.cookie)[PENDING_COOKIE];
   const p = pid && pending.get(pid);
   if (!p || p.exp < Date.now()) return null;
   return { pid, ...p };
@@ -251,7 +253,7 @@ router.get('/callback', async (req, res) => {
 router.post('/link', async (req, res) => {
   try {
     const pin = await beginPin(req, res, false);
-    res.json({ code: pin.code });
+    res.json({ code: pin.code, id: pin.pid });
   } catch (e) {
     res.status(502).json({ error: userMessage(e) });
   }

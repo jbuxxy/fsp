@@ -16,6 +16,20 @@ const json = async (r) => (await r).json();
 const party = (srv, q) => fetch(`${srv.base}/partner/party?${new URLSearchParams({ id: '10', pos: '5', q: '480', ...q })}`, { headers: partner() });
 const streams = (srv) => srv.ffmpeg().filter((a) => !a.includes('null')); // not the startup probe
 
+test("the car's code is checked by its own id, whatever cookie the browser has", async (t) => {
+  const plex = await fakePlex();
+  const srv = await startFsp(plex);
+  t.after(() => Promise.all([srv.stop(), plex.close()]));
+  const { code, id } = await (await fetch(`${srv.base}/auth/link`, { method: 'POST' })).json();
+  assert.ok(code && id);
+  const status = () => fetch(`${srv.base}/auth/link/status?p=${encodeURIComponent(id)}`, { headers: { cookie: 'pd_pending=some-other-sign-in' } });
+  assert.deepEqual(await (await status()).json(), { pending: true });
+  plex.next = 'friend-tv'; // entered at plex.tv/link
+  const done = await status();
+  assert.deepEqual(await done.json(), { ok: true });
+  assert.match(done.headers.get('set-cookie') || '', /pd_sid=/);
+});
+
 test("Plex sign-in that comes back in another browser (no cookie) still signs in, once", async (t) => {
   const plex = await fakePlex();
   const srv = await startFsp(plex);
@@ -35,7 +49,9 @@ test("signing in: the Plex server's owner claims FSP, people it's shared with ge
   const { plex, srv } = await setup(t, { claimed: false });
   async function signIn(token) {
     const r = await fetch(`${srv.base}/auth/link`, { method: 'POST' });
-    assert.deepEqual(await r.json(), { code: 'WXYZ' }, 'the code to enter at plex.tv/link');
+    const link = await r.json();
+    assert.equal(link.code, 'WXYZ', 'the code to enter at plex.tv/link');
+    assert.match(link.id, /^[\w-]{20,}$/, 'and its id, to check it by');
     const pending = r.headers.getSetCookie().find((c) => c.startsWith('pd_pending=')).split(';')[0];
     plex.next = token; // entered at plex.tv/link by this person
     const s = await fetch(`${srv.base}/auth/link/status`, { headers: { cookie: pending } });
