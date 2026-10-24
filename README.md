@@ -43,7 +43,7 @@ It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-vid
                                    └─────────────────────────────────────────────────┘
 ```
 
-- **One stream for picture and sound.** The MPEG-TS carries both. JSMpeg splits them, draws the picture on a canvas, plays the sound through Web Audio, and keeps the two in step. Drive mode only pauses media *elements*, and neither of these is one.
+- **One stream for picture and sound.** The MPEG-TS carries both. JSMpeg splits them: the picture is drawn on a canvas and the sound plays through Web Audio, and each picture is shown when the sound reaches it, so the two stay within a frame of each other. Drive mode only pauses media *elements*, and neither of these is one.
 - **H.264 for the car.** Constrained baseline from the iGPU's low-power encoder, a keyframe every second, sizes in multiples of 16. In the car, `public/h264.js` decodes it with WebCodecs (the car's hardware decoder) when the browser has it, and otherwise with [tinyh264](https://github.com/udevbe/tinyh264) (WebAssembly, in a worker).
 - **MPEG-1 as the fallback**, for a server without a working iGPU encoder (FSP test-encodes a few frames at startup to find out) or a car that can't keep up with H.264. MPEG-1 is encoded on the CPU, so each MPEG-1 stream costs about six H.264 ones.
 - **Everywhere else**, Plex's own HLS plays in a normal `<video>` through FSP. Plex sends the file as-is when the device can play it, or transcodes it.
@@ -154,16 +154,18 @@ In the car, open the address in the browser. The car signs in with a code you en
 
 ## In the car
 
-- **Quality** is per car: 720p on newer cars (AMD Ryzen) and 480p on older ones (Intel Atom). A car that falls behind steps down by itself, from 720p to 480p, then to MPEG-1. Picking a quality by hand tries H.264 again.
-- **Car notes.** After a car's first minute of playback, and whenever it steps down, FSP saves a short note: the car's GPU, decoder, quality, frame rate and sound. The server's owner can see them, plus an on-demand check of what a car can play, at `/probe/decode.html` (everyone else gets a 404).
+- **Signing in.** The car shows a code straight away; enter it at **plex.tv/link** on your phone. (The car's browser never goes off to Plex's own site.) On a phone or computer, **Sign in with Plex** works too, and finishes in whichever browser Plex sends you back to.
+- **Quality** is per car: 720p on newer cars (AMD Ryzen) and 480p on older ones (Intel Atom). A car that can't decode its pictures in time steps down by itself, from 720p to 480p, then to MPEG-1; if FSP has no room for the MPEG-1 stream (it costs six H.264 ones), the car stays on H.264 and says so. Picking a quality by hand tries H.264 again.
+- **Car notes.** After a car's first minute of playback, and whenever it steps down, FSP saves a short note: the car's GPU, decoder, quality, frame rate, sound, and how the picture and sound timing stood. The server's owner sees them by car, one card each, on the Car check page at `/probe/decode.html`, with an on-demand check of what a car can play (everyone else gets a 404).
 - **On a computer**, `?player=canvas` forces the car's player and `?h264=wasm` or `?h264=webcodecs` forces a decoder, for testing.
 
 ## Watch Party with Frunk
 
 [Frunk](https://github.com/jbuxxy/frunk) is a home screen for the Tesla browser with Watch Party. With `PARTNER_SECRET` set on both, a Plex party plays in the cars through FSP:
 
-- **One stream per party.** One encode per stretch of the party (a pause or seek starts the next), shared by every car in it.
-- **Joining.** Cars join at the last keyframe, within a second of everyone else.
+- **One stream per party.** One encode per stretch of the party (a pause or seek starts the next), shared by every car in it. A car that would take 720p shares a 480p stretch that's already running, rather than start a second encode.
+- **In step.** A stretch starts ahead of the party by FSP's measured start-up time, so its cars are within about a second of the party's phones. Cars that join later start at the last keyframe.
+- **Straight from FSP.** With `FSP_PUBLIC_URL` set in Frunk, Frunk gets each car a one-time ticket (random, single use, valid for a minute) and the car streams from FSP's public address at `/car/<ticket>`, so Frunk passes no video on. That address has to be reachable from the cars.
 - **Server to server only.** The partner API takes the shared secret and refuses anything that came through the reverse proxy, so it only answers on your network.
 
 ## Development
