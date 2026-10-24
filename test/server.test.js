@@ -65,7 +65,7 @@ test("signing in: the Plex server's owner claims FSP, people it's shared with ge
   assert.deepEqual([me.username, me.isOwner, me.owner], ['owner', true, 'owner']);
   const friend = await signIn('friend-tv');
   assert.equal((await json(get(srv, '/api/me', { cookie: friend.cookie }))).isOwner, false);
-  assert.match((await signIn('stranger-tv')).body.error, /doesn't have access/);
+  assert.match((await signIn('stranger-tv')).body.error, /^Signed in to Plex as stranger, which doesn't have access/);
 });
 
 test("the API needs a session, and changes must come from FSP's own pages", async (t) => {

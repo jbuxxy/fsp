@@ -98,7 +98,11 @@ async function authorize(authToken) {
     throw new AccessError('FSP is pointed at a different Plex server than the one it was claimed for.');
   }
   if (!server || !server.accessToken) {
-    throw new AccessError("Your Plex account doesn't have access to this server.");
+    // Name the account: a phone signed in to a different Plex account (or a Home
+    // profile) approves the code as that one, and the person can't otherwise tell.
+    const name = user.username || user.title || user.email || 'that account';
+    console.log(`[auth] refused ${name} (plex id ${user.id}): no access to this server`);
+    throw new AccessError(`Signed in to Plex as ${name}, which doesn't have access to this server. Use the Plex account it's shared with.`);
   }
 
   return { user, serverToken: server.accessToken, isOwner: user.id === st.owner.id };
