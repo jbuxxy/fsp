@@ -155,6 +155,16 @@ test("the player's stream: a file the iGPU can't decode is retried with the CPU 
   assert.ok(gpu.includes('-hwaccel') && !cpu.includes('-hwaccel'));
 });
 
+test("the player's stream: a car that leaves at once isn't taken for a GPU failure", async (t) => {
+  const { srv } = await setup(t);
+  const r = await fetch(`${srv.base}/api/video?id=10&q=480&codec=h264&offset=0`, { headers: { cookie: srv.cookie.owner } });
+  const reader = r.body.getReader();
+  await reader.read();
+  await reader.cancel();
+  await sleep(1000);
+  assert.equal(streams(srv).length, 1, 'no CPU retry into a closed connection');
+});
+
 test("the player's stream: its ffmpeg (and its share of the budget) ends when the car goes away", async (t) => {
   const { srv } = await setup(t, { env: { MAX_STREAMS: '1' } });
   const busy = async () => (await json(get(srv, '/api/play/10', { cookie: srv.cookie.friend }))).busy;

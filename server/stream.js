@@ -152,10 +152,8 @@ function inputArgs(src, token, offset) {
   ];
 }
 
-// ffmpeg's errors, a line at a time, at most 20. A car that leaves closes the
-// connection under ffmpeg, which then exits on its own before Node notices; what it
-// says about that isn't worth a log.
-const QUIET_EXIT = /Broken pipe|Error muxing a packet|Last message repeated/;
+// ffmpeg's errors, a line at a time, at most 20, until it's being stopped (a car that
+// leaves is noticed before ffmpeg hits the closed connection and complains).
 
 function runFfmpeg(label, args, out = 'pipe') {
   const proc = spawn('ffmpeg', args, { stdio: ['ignore', out, 'pipe'] });
@@ -166,7 +164,7 @@ function runFfmpeg(label, args, out = 'pipe') {
     const lines = (partial + d).split('\n');
     partial = lines.pop().slice(-4096); // ffmpeg writes a line in pieces
     for (const l of lines) {
-      if (l && !QUIET_EXIT.test(l) && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${l}\n`);
+      if (l && errs++ < 20) process.stderr.write(`[ffmpeg ${label}] ${l}\n`);
     }
   });
   proc.on('error', (e) => console.error(`[ffmpeg ${label}] spawn failed: ${e.message}`));
@@ -283,10 +281,13 @@ function socketSink(res) {
   return {
     open: () => !socket.destroyed,
     output(fn) {
-      if (headed) return fn(socket);
+      // Handing a socket to a child process pauses it; read it again, or Node never
+      // sees the car leave (ffmpeg would, a write later, and look like a GPU failure).
+      const go = () => { fn(socket); socket.resume(); };
+      if (headed) return go();
       headed = true;
       socket.write('HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\n' +
-        'X-Accel-Buffering: no\r\nConnection: close\r\n\r\n', () => fn(socket));
+        'X-Accel-Buffering: no\r\nConnection: close\r\n\r\n', go);
     },
     onClose: (fn) => res.on('close', fn),
     offClose: (fn) => res.off('close', fn),
@@ -316,9 +317,15 @@ function watchVideo(proc, sink, sid, id, fallback) {
     // Writing into the connection itself, Node can't count what went out; a GPU failure
     // shows within a second or two, before ffmpeg has written a thing.
     const nothingSent = proc.stdout ? !sent : Date.now() - started < 5000;
-    if (code !== 0 && nothingSent && fallback && !proc.stopping && sink.open() && slot(sid).video === null) {
-      console.log(`[stream] vaapi failed for id=${id}; retrying in software`);
-      return pipeVideo(sink, sid, id, fallback(), null);
+    if (code !== 0 && nothingSent && fallback && !proc.stopping) {
+      // A car that left at the same moment (a quick seek) may not have been noticed
+      // yet: look again a moment later.
+      return setTimeout(() => {
+        const s = active.get(sid); // (slot() would leave an empty one behind)
+        if (!sink.open() || (s && s.video)) return sink.end();
+        console.log(`[stream] vaapi failed for id=${id}; retrying in software`);
+        pipeVideo(sink, sid, id, fallback(), null);
+      }, 250);
     }
     sink.end();
   });

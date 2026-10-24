@@ -16,7 +16,7 @@ if (fail.some((f) => args.some((a) => a.includes(f)))) {
 }
 if (args.includes('null')) process.exit(0);
 
-process.stdout.on('error', () => process.exit(0)); // the reader went away
+process.stdout.on('error', () => process.exit(1)); // the reader went away (an error, as for ffmpeg)
 let n = 0;
 const tick = setInterval(() => process.stdout.write(frame(n++)), 1000 / FPS);
 const stop = () => { clearInterval(tick); process.exit(0); };
