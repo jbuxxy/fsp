@@ -914,6 +914,7 @@
       p.ui.fps.textContent = p.playing && p.frames ? p.fpsCount + ' fps' : '';
       p.fpsCount = 0; p.fpsAt = Date.now();
     }
+    keepAwake(!p.native && p.playing && !p.ended);
     if (!p.playing || p.ended) return;
     if (p.native) {
       if (p.info.next && durS && durS - pos < 25 && !p.upShown) showUpNext(p, false);
@@ -921,6 +922,23 @@
       return;
     }
     var nearEnd = durS && durS - pos < 3;
+
+    // Sound the browser stopped (the page hidden, iOS interrupting it): the pictures wait
+    // with it (not a lost connection); start it again, and if it won't, ask for a tap.
+    var ctx = p.jsm && p.jsm.audioOut && p.jsm.audioOut.context;
+    if (ctx && p.frames && ctx.state !== 'running' && ctx.state !== 'closed') {
+      var now = Date.now();
+      p.lastFrame = now;
+      p.soundStoppedAt = p.soundStoppedAt || now;
+      if (document.visibilityState === 'visible' && now - (p.resumedAt || 0) > 2000) { p.resumedAt = now; ctx.resume().catch(noop); }
+      if (document.visibilityState === 'visible' && now - p.soundStoppedAt > 5000 && !p.ui.msg) {
+        var j = p.jsm;
+        message(p, 'Tap to turn on sound', 'Play', function () { if (j.audioOut.unlock) j.audioOut.unlock(noop); ctx.resume().catch(noop); });
+      }
+    } else if (p.soundStoppedAt) {
+      p.soundStoppedAt = 0;
+      if (p.ui.msg && /sound/.test(p.ui.msg.textContent)) hideMessage(p);
+    }
 
     if (p.frames > 0) {
       var since = Date.now() - p.lastFrame;
@@ -946,6 +964,21 @@
     if (p.info.next && durS && durS - pos < 25 && !p.upShown) showUpNext(p, false);
     if (durS && pos >= durS - 0.6) return ended(p);
     if (Date.now() - p.reported > 10000) report(p, 'playing');
+  }
+
+  // The screen kept on while the canvas plays: a playing <video> keeps it on by itself,
+  // a canvas doesn't, and a phone that went to sleep stopped the sound under the player.
+  // The browser lets it go when the page is hidden; asked for again when it's back.
+  var wake = null, waking = false, wakeFailed = 0;
+  function keepAwake(on) {
+    if (!navigator.wakeLock) return;
+    if (on && !wake && !waking && document.visibilityState === 'visible' && Date.now() - wakeFailed > 10000) {
+      waking = true;
+      navigator.wakeLock.request('screen').then(function (w) {
+        waking = false; wake = w;
+        w.addEventListener('release', function () { if (wake === w) wake = null; });
+      }, function () { waking = false; wakeFailed = Date.now(); });
+    } else if (!on && wake) { wake.release().catch(noop); wake = null; }
   }
 
   function report(p, state, posOverride) {
@@ -1100,6 +1133,7 @@
     P = null;
     var pos = position(p);
     clearInterval(p.tick); clearTimeout(p.uiTimer); clearTimeout(p.seekTimer); clearInterval(p.nextTimer);
+    keepAwake(false);
     document.removeEventListener('keydown', p.keys);
     stopStreams(p, false);
     if (p.native) {
