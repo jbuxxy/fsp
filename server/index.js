@@ -64,7 +64,49 @@ api.get('/admin/car-notes', (req, res) => {
     .filter(Boolean)
     .sort((a, b) => String(b.at).localeCompare(String(a.at)))
     .slice(0, 300);
+  // One person seen under two names (FSP's Plex name, and a Frunk party's): the owner
+  // links them, and their notes share a card.
+  const aliases = readAliases();
+  for (const n of notes) if (aliases[n.user]) { n.alias = n.user; n.user = aliases[n.user]; }
   res.json(notes);
+});
+// Owner only: what's playing now, by person (with the same name links as the notes).
+api.get('/admin/now-playing', (req, res) => {
+  if (!req.session.isOwner) return res.status(404).end();
+  const aliases = readAliases();
+  res.json(stream.nowPlaying().map((n) => ({ ...n, user: aliases[n.user] || n.user, alias: aliases[n.user] ? n.user : undefined })));
+});
+const ALIASES = path.join(store.REPORTS_DIR, 'aliases.json');
+function readAliases() {
+  try { return JSON.parse(fs.readFileSync(ALIASES, 'utf8')); } catch (e) { return {}; }
+}
+// { from, to }: from's notes show under to; no to: unlinked.
+api.post('/admin/car-alias', express.json({ limit: '4kb' }), (req, res) => {
+  if (!req.session.isOwner) return res.status(404).end();
+  const { from, to } = req.body || {};
+  if (typeof from !== 'string' || !from || from.length > 120 || (to != null && (typeof to !== 'string' || to.length > 120))) return res.status(400).json({ error: 'Bad names' });
+  const aliases = readAliases();
+  if (to && to !== from) {
+    aliases[from] = to;
+    for (const k of Object.keys(aliases)) if (aliases[k] === from) aliases[k] = to; // no chains
+  } else delete aliases[from];
+  fs.mkdirSync(store.REPORTS_DIR, { recursive: true });
+  fs.writeFileSync(ALIASES, JSON.stringify(aliases, null, 1), { mode: 0o600 });
+  res.json({ ok: true });
+});
+
+// TEMPORARY: the owner's phone playing as a Tesla ("Play like a Tesla"): its readings,
+// a line each, for Claude to follow while it runs.
+const PHONE_TEST = path.join(store.REPORTS_DIR, 'phone-test.jsonl');
+api.post('/admin/phone-test', express.json({ limit: '8kb' }), (req, res) => {
+  if (!req.session.isOwner) return res.status(404).end();
+  const r = req.body || {};
+  if (typeof r.ev !== 'string' || r.ev.length > 20) return res.status(400).json({ error: 'Bad reading' });
+  fs.mkdirSync(store.REPORTS_DIR, { recursive: true });
+  try { if (fs.statSync(PHONE_TEST).size > 2e6) fs.unlinkSync(PHONE_TEST); } catch (e) {}
+  fs.appendFileSync(PHONE_TEST, JSON.stringify({ ts: Date.now(), ...r }) + '\n', { mode: 0o600 });
+  if (r.ev !== 'sample') console.log(`phone test: ${r.ev}`);
+  res.json({ ok: true });
 });
 
 // ---------- the car check's pass-through test (owner only) ----------

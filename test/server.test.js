@@ -30,6 +30,59 @@ test("the car's code is checked by its own id, whatever cookie the browser has",
   assert.match(done.headers.get('set-cookie') || '', /pd_sid=/);
 });
 
+test("a solo car stream can start 60 s ahead (ffmpeg bursts, then real time) on the title's timeline; a party's stays live", async (t) => {
+  const { srv } = await setup(t);
+  for (const [buffer, burst] of [['60', '60'], ['600', '60']]) {
+    const r = await fetch(`${srv.base}/api/video?id=10&q=480&codec=h264&offset=12.5&buffer=${buffer}`, { headers: { cookie: srv.cookie.owner } });
+    assert.ok((await readFor(r, { bytes: 1000, ms: 4000 })) >= 1000);
+    const run = streams(srv).at(-1);
+    assert.equal(run[run.indexOf('-readrate_initial_burst') + 1], burst, 'capped at 60 s');
+    assert.ok(!run.includes('-re'));
+    assert.equal(run[run.indexOf('-output_ts_offset') + 1], '12.500', 'timestamps from where it starts, to carry on after a break');
+  }
+  const live = await party(srv, { key: 'LIVE:1:1', codec: 'h264' });
+  await readFor(live, { bytes: 1000, ms: 4000 });
+  const run = streams(srv).at(-1);
+  assert.ok(run.includes('-re') && !run.includes('-readrate_initial_burst') && !run.includes('-output_ts_offset'));
+});
+
+test("Car check: what each person is playing now (owner only)", async (t) => {
+  const { srv } = await setup(t);
+  const now = (who = 'owner') => fetch(`${srv.base}/api/admin/now-playing`, { headers: { cookie: srv.cookie[who] } });
+  assert.equal((await now('friend')).status, 404);
+  const r = await fetch(`${srv.base}/api/video?id=10&q=720&codec=h264&offset=0&buffer=30`, { headers: { cookie: srv.cookie.friend } });
+  const reader = r.body.getReader();
+  await reader.read();
+  const [n] = await (await now()).json();
+  assert.deepEqual([n.user, n.q, n.codec, n.buffer], ['friend', 720, 'h264', 30]);
+  assert.ok(n.title);
+  await reader.cancel();
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline && (await (await now()).json()).length) await sleep(100);
+  assert.deepEqual(await (await now()).json(), [], 'gone once it stops');
+});
+
+test("Car check: the owner links one person's two names, and their notes share a card", async (t) => {
+  const { srv } = await setup(t);
+  const note = (user) => fetch(`${srv.base}/api/probe-report`, { method: 'POST', headers: { cookie: srv.cookie[user], 'content-type': 'text/plain' }, body: JSON.stringify({ kind: 'car-note', why: 'first minute', gpu: 'AMD Radeon Vega 1' }) });
+  await note('owner'); await note('friend');
+  const notes = async () => (await json(get(srv, '/api/admin/car-notes', { cookie: srv.cookie.owner }))).map((n) => [n.user, n.alias || null]).sort();
+  const link = (body, who = 'owner') => fetch(`${srv.base}/api/admin/car-alias`, { method: 'POST', headers: { cookie: srv.cookie[who], 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await link({ from: 'friend', to: 'owner' }, 'friend')).status, 404, 'owner only');
+  assert.equal((await link({ from: 'friend', to: 'owner' })).status, 200);
+  assert.deepEqual(await notes(), [['owner', null], ['owner', 'friend']]);
+  await link({ from: 'friend', to: null });
+  assert.deepEqual(await notes(), [['friend', null], ['owner', null]]);
+});
+
+test("the phone test's readings are the owner's only", async (t) => {
+  const { srv } = await setup(t);
+  const send = (body, who) => fetch(`${srv.base}/api/admin/phone-test`, { method: 'POST', headers: { cookie: srv.cookie[who], 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await send({ ev: 'start' }, 'friend')).status, 404);
+  assert.equal((await send({ q: 720 }, 'owner')).status, 400);
+  assert.equal((await send({ ev: 'start', q: 720 }, 'owner')).status, 200);
+});
+
 test("Plex sign-in that comes back in another browser (no cookie) still signs in, once", async (t) => {
   const plex = await fakePlex();
   const srv = await startFsp(plex);

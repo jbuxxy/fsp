@@ -277,6 +277,13 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .vol input{width:clamp(110px,14vw,200px); accent-color:var(--gold)}
 .p-buffer{position:absolute; inset:0; display:grid; place-items:center; pointer-events:none}
 .p-buffer .spin{width:72px; height:72px; border-width:6px}
+.p-hint{position:absolute; top:96px; left:50%; z-index:3; display:flex; align-items:center; max-width:calc(100% - 32px); padding:4px; border-radius:999px; background:rgba(11,11,16,.72); border:1px solid var(--line); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); box-shadow:0 10px 30px -10px rgba(0,0,0,.6); opacity:0; transform:translate(-50%,-10px); transition:opacity .45s, transform .45s; white-space:nowrap}
+.p-hint.on{opacity:1; transform:translate(-50%,0)}
+.p-hint button{background:none; border:0; color:inherit; font:inherit; font-size:17px; border-radius:999px; cursor:pointer}
+.p-hint .go{padding:10px 6px 10px 18px; min-width:0; overflow:hidden; text-overflow:ellipsis}
+.p-hint .go span{opacity:.8}
+.p-hint .go b{color:var(--gold-2)}
+.p-hint .x{padding:8px 14px; font-size:22px; line-height:1; opacity:.55}
 .p-msg{position:absolute; inset:0; display:grid; place-items:center; text-align:center; padding:30px; background:rgba(0,0,0,.6)}
 .p-msg h3{font-size:30px; margin-bottom:22px}
 .fps{font-size:13px; color:var(--dim); font-weight:700; font-variant-numeric:tabular-nums}
@@ -384,6 +391,8 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 
   /* player */
   .p-top{gap:12px; padding:12px 14px; padding-top:max(12px, env(safe-area-inset-top))}
+  .p-hint{top:calc(max(12px, env(safe-area-inset-top)) + 58px)}
+  .p-hint button{font-size:15px}
   .p-title b{font-size:18px}
   .p-title span{font-size:14px}
   .p-mid{gap:26px}

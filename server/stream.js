@@ -207,8 +207,11 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   if (!sink.open()) return release(sid, null);
   const offset = clampOffset(rawOffset, src.duration);
   const useHw = HWACCEL === 'vaapi' && VAAPI_CODECS.has(src.videoCodec);
+  // For the owner's Car check: what each person is playing now.
+  const m = src.item || {};
+  s.now = { user: session.username, title: m.grandparentTitle ? `${m.grandparentTitle} · ${m.title}` : m.title, q, codec, buffer: opts.buffer || 0, since: Date.now() };
   console.log(`[stream] video ${session.username} id=${id} q=${q} ${codec} from ${src.videoCodec}${src.hdr ? ' HDR' : ''} at ${offset.toFixed(1)}s (${useHw ? 'vaapi' : 'software'} decode)`);
-  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec);
+  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
 }
 
@@ -253,11 +256,14 @@ function codecArgs(src, q, hw, codec) {
   };
 }
 
-function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1') {
+// buffer: seconds to send at once at the start (as fast as the iGPU encodes them), then
+// real time, staying that far ahead: a car with that much in hand rides out a dead zone.
+// 0: real time from the start (a Watch Party's live stream).
+function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0) {
   const c = codecArgs(src, q, hw, codec);
   return [
     ...c.device,
-    '-re',
+    ...(buffer > 0 ? ['-readrate', '1', '-readrate_initial_burst', String(buffer)] : ['-re']),
     ...inputArgs(src, token, offset),
     '-map', '0:V:0', '-sn', '-dn', // capital V skips cover-art "video" streams
     ...(audio
@@ -267,6 +273,9 @@ function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1') {
     '-vf', [`fps=${src.fps}`, ...c.vf].filter(Boolean).join(','),
     ...c.encode,
     '-f', 'mpegts', '-muxdelay', '0.1', '-muxpreload', '0',
+    // A buffered stream's timestamps are its place in the title, so after a break the car
+    // carries on with a stream from where its data ends, on the same timeline.
+    ...(buffer > 0 ? ['-output_ts_offset', offset.toFixed(3)] : []),
     '-',
   ];
 }
@@ -351,8 +360,9 @@ const router = express.Router();
 router.get('/video', wrap(async (req, res) => {
   if (!auth.sameOrigin(req)) return res.status(403).json({ error: 'Bad origin' });
   if (!library.isKey(req.query.id)) return res.status(400).json({ error: 'Bad id' });
+  const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
   await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
-    { codec: req.query.codec, audio: true });
+    { codec: req.query.codec, audio: true, buffer });
 }));
 
 // What the player needs before starting: title, duration, resume point, next episode.
@@ -403,12 +413,17 @@ router.post('/progress', express.json({ limit: '4kb' }), wrap(async (req, res) =
   res.json({ ok: true });
 }));
 
+// What's streaming now (solo players; a Watch Party's streams are in broadcast.stats).
+function nowPlaying() {
+  return [...active.values()].filter((s) => s.video && !s.video.stopping && s.now && s.now.user !== 'Frunk party').map((s) => s.now);
+}
+
 function killAll() {
   for (const s of active.values()) kill(s.video);
 }
 
 module.exports = {
-  router, killAll, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
+  router, killAll, nowPlaying, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
   canvasCodecs: () => canvasCodecs,
   _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse },
 };

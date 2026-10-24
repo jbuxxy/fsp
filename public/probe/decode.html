@@ -48,6 +48,10 @@
   .hist li:last-child{border-bottom:0}
   .hist .when{color:var(--muted)}
   .codec{min-width:150px;flex:1 1 150px}
+  .who .aka{display:block;color:var(--gold2);font-size:14px}
+  .link-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+  .link-row select{font:inherit;font-size:15px;min-height:40px;padding:0 12px;border-radius:12px;background:var(--card);color:var(--text);border:1px solid var(--line)}
+  button.small{font-size:14px;min-height:40px;padding:0 14px}
   .empty{color:var(--muted);background:var(--card);border:1px dashed var(--line);border-radius:18px;padding:22px;margin-top:14px}
 </style>
 </head>
@@ -125,16 +129,18 @@
   }
   function status(notes) {
     var latest = notes[0];
-    var stepped = notes.some(function (n) { return n.why === 'stepped down'; });
     var f = fpsOf(latest), ratio = f.need ? f.got / f.need : 0;
     if (latest.kind === 'car-check' && latest.verdict === 'mpeg1') return ['bad', 'Struggling'];
     if (ratio < 0.8) return ['bad', 'Struggling'];
-    if (stepped || latest.codec === 'mpeg1') return ['warn', 'Stepped down'];
+    if (latest.why === 'fell behind') return ['warn', 'Fell behind'];
+    if (latest.why === 'stepped down' || latest.codec === 'mpeg1') return ['warn', 'Stepped down'];
     if (ratio < 0.95) return ['warn', 'Mostly keeping up'];
     return ['ok', 'Keeping up'];
   }
 
-  function renderCars(notes) {
+  var openCards = null; // which cards are open, kept across refreshes (null: the newest)
+  function renderCars(notes, now) {
+    now = now || [];
     var box = $('cars');
     box.textContent = '';
     if (!notes.length) {
@@ -154,11 +160,18 @@
       var list = cars[key], latest = list[0], st = status(list), f = fpsOf(latest);
       // Collapsible: the header row alone, tap for the rest; the newest car starts open.
       var card = el('details', 'car');
-      if (i === 0) card.open = true;
+      card.open = openCards ? openCards.indexOf(key) >= 0 : i === 0;
+      card.addEventListener('toggle', function () {
+        openCards = [].slice.call(document.querySelectorAll('details.car[open]')).map(function (d) { return d.dataset.key; });
+      });
+      card.dataset.key = key;
       var head = el('summary', 'car-head');
       head.appendChild(el('div', 'avatar', String(latest.user || '?').charAt(0).toUpperCase()));
       var who = el('div', 'who');
       who.appendChild(el('b', null, latest.user || 'Someone'));
+      var aka = [];
+      list.forEach(function (n) { if (n.alias && aka.indexOf(n.alias) < 0) aka.push(n.alias); });
+      if (aka.length) who.appendChild(el('span', 'aka', 'also ' + aka.join(', ')));
       who.appendChild(el('span', null, kindOfCar(latest.gpu) + ' · ' + chip(latest.gpu)));
       head.appendChild(who);
       head.appendChild(el('span', 'pill ' + st[0] + ' ' + st[0], st[1]));
@@ -166,6 +179,12 @@
 
       var facts = el('div', 'facts');
       function fact(k, v, cls) { var d = el('div'); d.appendChild(el('div', 'k', k)); d.appendChild(el('div', 'v' + (cls ? ' ' + cls : ''), v)); facts.appendChild(d); return d; }
+      // Live, from FSP: what this person is streaming right now.
+      now.filter(function (n) { return n.user === latest.user; }).forEach(function (n) {
+        var mins = Math.max(0, Math.round((Date.now() - n.since) / 60000));
+        var d = fact('Now playing', (n.title || 'Something') + ' · ' + (n.codec === 'h264' ? 'H.264 ' : 'MPEG-1 ') + n.q + 'p' + (n.buffer ? ' · ' + n.buffer + ' s buffer' : '') + ' · ' + (mins ? mins + ' min' : 'just started'), n.codec === 'h264' ? 'ok' : 'warn');
+        d.style.gridColumn = '1 / -1';
+      });
       fact('Playing as', decoderName(latest));
       var fr = fact('Frame rate', f.got + ' of ' + f.need + ' fps', st[0]);
       var bar = el('div', 'bar'), fill = el('i');
@@ -198,7 +217,7 @@
         var li = el('li');
         li.appendChild(el('span', 'when', ago(n.at) + ' · '));
         var what = n.kind === 'car-check' ? 'Car check: ' + (n.runs || []).map(function (r) { return r.q + 'p ' + r.fps + ' fps' + (r.fellBehind ? ' (fell behind)' : ''); }).join(', ')
-          : (n.why === 'stepped down' ? 'Stepped down from ' : 'Played ') + decoderName(n) + ', ' + fpsOf(n).got + ' fps' + (n.title ? ' · ' + n.title : '');
+          : (n.why === 'stepped down' ? 'Stepped down from ' : n.why === 'fell behind' ? 'Fell behind on ' : 'Played ') + decoderName(n) + ', ' + fpsOf(n).got + ' fps' + (n.title ? ' · ' + n.title : '');
         li.appendChild(document.createTextNode(what));
         // How the picture/sound sync stood when the note was made (newer notes).
         if (n.soundLead != null || n.waiting != null) {
@@ -213,6 +232,22 @@
       });
       det.appendChild(ul);
       card.appendChild(det);
+      // The same person under another name (a Frunk party's): link them, or unlink.
+      var link = el('div', 'link-row');
+      var others = order.map(function (k) { return cars[k][0].user; }).filter(function (u, j, all) { return u !== latest.user && all.indexOf(u) === j; });
+      if (others.length) {
+        var sel = el('select');
+        sel.appendChild(el('option', null, 'Same person as…'));
+        others.forEach(function (u) { var o = el('option', null, u); o.value = u; sel.appendChild(o); });
+        sel.onchange = function () { if (sel.value) alias(latest.user, sel.value); };
+        link.appendChild(sel);
+      }
+      aka.forEach(function (a) {
+        var b = el('button', 'ghost small', 'Unlink ' + a);
+        b.onclick = function () { alias(a, null); };
+        link.appendChild(b);
+      });
+      if (link.children.length) card.appendChild(link);
       grid.appendChild(card);
     });
     box.appendChild(grid);
@@ -221,11 +256,18 @@
     again.onclick = loadCars;
     box.appendChild(again);
   }
+  function alias(from, to) {
+    fetch('/api/admin/car-alias', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from: from, to: to }) })
+      .then(function () { loadCars(); });
+  }
   function loadCars() {
-    fetch('/api/admin/car-notes', { credentials: 'same-origin' }).then(function (r) { return r.json(); })
-      .then(renderCars, function () { $('cars').textContent = "Couldn't load the notes."; });
+    var get = function (u) { return fetch(u, { credentials: 'same-origin' }).then(function (r) { return r.json(); }); };
+    Promise.all([get('/api/admin/car-notes'), get('/api/admin/now-playing').catch(function () { return []; })])
+      .then(function (r) { renderCars(r[0], r[1]); }, function () { $('cars').textContent = "Couldn't load the notes."; });
   }
   loadCars();
+  // Kept current while the page is open (what's playing, and new notes).
+  setInterval(function () { if (!document.hidden) loadCars(); }, 20000);
 
   // ---------- This car ----------
   var report = { ua: navigator.userAgent, cores: navigator.hardwareConcurrency || null, ts: new Date().toISOString(), runs: [] };

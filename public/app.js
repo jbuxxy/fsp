@@ -21,6 +21,10 @@
   // else plays Plex's HLS in a regular <video>, decoded by the device's own hardware.
   // ?player=canvas forces the canvas player, for trying it on a computer.
   var NATIVE = !IS_TESLA && !/[?&]player=canvas\b/.test(location.search);
+  // TEMPORARY: ?player=canvas&tier=new&stats plays on a phone as a Ryzen car would, with a
+  // live readout (and no car notes). Remove once done testing.
+  var TEST_CAR = /[?&]tier=(new|old)\b/.test(location.search);
+  var STATS = /[?&]stats\b/.test(location.search);
 
   // This browser as its own player in Plex and Tautulli ("FSP · Tesla", "FSP · iPhone"…):
   // a random id kept on the device, and what kind of device it is.
@@ -165,12 +169,13 @@
   }
 
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
-  // Once: forget step downs saved before October 2026's fix (pictures waiting for the
-  // sound were taken for a car falling behind, which stepped cars down to MPEG-1).
-  if (store('pd_reset') !== '1') {
+  // Once: forget step downs saved before October 2026's fixes (pictures waiting for the
+  // sound, then a patchy connection's bursts, were taken for a car falling behind, which
+  // stepped cars that decode fine down to MPEG-1).
+  if (store('pd_reset') !== '2') {
     store('pd_codec', '');
     try { localStorage.removeItem('pd_q'); } catch (e) { /* no storage */ }
-    store('pd_reset', '1');
+    store('pd_reset', '2');
   }
 
   // ---------- login ----------
@@ -283,6 +288,8 @@
       el('div', null, el('b', { text: me.username }), el('div', { class: 'sub', text: me.isOwner ? 'Server owner' : 'Guest of ' + (me.owner || 'this server') }))));
     // Owner only (the page itself is locked to the owner too)
     if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car check'));
+    // TEMPORARY: this browser plays as a Ryzen Tesla would (see TEST_CAR).
+    if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/?player=canvas&tier=new&stats' }, icon('play'), 'Play like a Tesla'));
     if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser check'));
     sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
       api('/auth/logout', { method: 'POST' }).then(function () { location.replace('/'); });
@@ -609,8 +616,10 @@
     var p = P = {
       // Canvas (the car): a remembered choice, else 720p on newer cars (AMD) and 480p on
       // older or unknown ones; H.264 unless this car had to fall back to MPEG-1.
+      // The car's quality comes from its model (720p on newer cars, 480p on older), or the
+      // one picked by hand; it doesn't step down by itself.
       id: id, q: NATIVE ? store('pd_qv') || 'orig' : parseInt(store('pd_q'), 10) || (window.H264 && H264.carTier() === 'new' ? 720 : 480),
-      codec: store('pd_codec') || 'h264', backend: null, offset: t || 0, frames: 0, vOff: null,
+      codec: 'h264', backend: null, offset: t || 0, frames: 0, vOff: null,
       playing: false, ended: false, info: null, lastFrame: 0, reported: 0,
       jsm: null, canvas: null, ui: {}, native: NATIVE
     };
@@ -626,11 +635,12 @@
       var art = thumb(info.art || info.thumb, 1280, 720);
       if (art) p.ui.still.style.backgroundImage = 'url("' + art + '")';
       if (p.native) return start(p, p.offset);
-      H264.choose(info.codecs, { codec: store('pd_codec'), q: p.q }).then(function (c) {
+      H264.choose(info.codecs, { q: p.q }).then(function (c) {
         if (P !== p) return;
         p.codec = c.codec; p.q = c.q; p.backend = c.backend;
-        var force = /[?&]h264=(wasm|webcodecs)\b/.exec(location.search); // for testing either decoder
-        if (force && p.codec === 'h264') p.backend = force[1];
+        var force = /[?&]h264=(wasm|webcodecs|off)\b/.exec(location.search); // for testing either decoder, or MPEG-1
+        if (force && force[1] === 'off') p.codec = 'mpeg1';
+        else if (force && p.codec === 'h264') p.backend = force[1];
         start(p, p.offset);
       });
     }).catch(function (e) { if (P === p) message(p, "Couldn't open this title", 'Back', goBack, e.message); });
@@ -723,6 +733,68 @@
 
   function buffering(p, on) { p.ui.buffer.classList.toggle('hidden', !on); }
 
+  // A quiet hint when the car can't keep up: never switches by itself, one tap to the next
+  // quality down (for this session; the car's own pick stays). Slow connection: the buffer
+  // under 10 s for half a minute (not at the start, or near the end, where it drains on
+  // purpose); gone once it's back over 20 s. Behind: gone after 2 minutes keeping up.
+  // Closed: not again for this title.
+  var HINTS = { slow: 'Slow connection', behind: 'Struggling to keep up' };
+  function hint(p, why) {
+    var to = p.q > 480 ? 480 : p.q > 360 ? 360 : 0;
+    if (!to || p.hint || p.hintClosed) return;
+    p.hintWhy = why;
+    p.hint = el('div', { class: 'p-hint', role: 'status' },
+      el('button', { class: 'go', onclick: function (e) { e.stopPropagation(); hideHint(p); setQuality(p, to, true); } },
+        el('span', { text: HINTS[why] + ' · ' }), el('b', { text: 'Try ' + to + 'p' })),
+      el('button', { class: 'x', 'aria-label': 'Dismiss', onclick: function (e) { e.stopPropagation(); p.hintClosed = true; hideHint(p); } }, '×'));
+    p.ui.stage.appendChild(p.hint);
+    requestAnimationFrame(function () { if (p.hint) p.hint.classList.add('on'); });
+  }
+  // Start test: Claude follows along (a reading every 10 s to /api/admin/phone-test).
+  var testRun = null;
+  function testSend(r) {
+    fetch('/api/admin/phone-test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r), credentials: 'same-origin', keepalive: true }).catch(noop);
+  }
+  function reading(p) {
+    var j = p.jsm, out = j && j.audioOut, v = j && j.video;
+    return {
+      title: p.info && p.info.title, q: p.q, codec: p.codec, backend: p.backend, tier: H264.carTier(), target: p.bufferS,
+      pos: Math.round(position(p)), have: j ? +H264.buffered(j).toFixed(1) : null, sound: out ? +out.enqueuedTime.toFixed(1) : null,
+      fps: parseInt(p.ui.fps.textContent, 10) || 0, gaps: (out && out.gaps) || 0, waiting: v && v.queue ? v.queue.length : null,
+      decodeMs: v && v.decodeTime != null ? Math.round(v.decodeTime * 1000) : null, clockStalled: !!(j && j.clockStalled),
+      stalled: !!p.stalled, hint: p.hint ? p.hintWhy : null, playing: !!p.playing,
+    };
+  }
+  function showStats(p) {
+    if (!p.statsEl) {
+      p.statsText = el('div', { style: 'white-space:pre' });
+      p.testBtn = el('button', { class: 'btn btn-gold', style: 'margin-top:6px;padding:8px 14px;font-size:14px', onclick: function (e) {
+        e.stopPropagation();
+        if (testRun) { testSend({ ev: 'end', ran: Math.round((Date.now() - testRun) / 1000) }); testRun = null; }
+        else { testRun = Date.now(); p.testSent = 0; var r = reading(p); r.ev = 'start'; r.ua = navigator.userAgent; r.gpu = H264.gpuName(); testSend(r); }
+      } });
+      p.statsEl = p.ui.stage.appendChild(el('div', { style: 'position:absolute;left:8px;bottom:8px;z-index:4;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.7);font:12px/1.4 ui-monospace,monospace;color:#9f9' }, p.statsText, p.testBtn));
+    }
+    p.testBtn.textContent = testRun ? 'End test (' + Math.round((Date.now() - testRun) / 1000) + ' s)' : 'Start test';
+    if (testRun && Date.now() - (p.testSent || 0) >= 10000) { p.testSent = Date.now(); var r = reading(p); r.ev = 'sample'; testSend(r); }
+    var j = p.jsm, out = j && j.audioOut, v = j && j.video;
+    p.statsText.textContent = [
+      p.q + 'p ' + p.codec + (p.codec === 'h264' ? '/' + p.backend : '') + '  tier ' + H264.carTier() + '  buffer target ' + p.bufferS + ' s',
+      'in hand ' + (j ? H264.buffered(j).toFixed(1) : '-') + ' s   sound decoded ' + (out ? out.enqueuedTime.toFixed(1) : '-') + ' s',
+      (p.ui.fps.textContent || '-') + '   sound gaps ' + ((out && out.gaps) || 0) + '   pictures waiting ' + (v && v.queue ? v.queue.length : '-'),
+      'decode ' + (v && v.decodeTime != null ? Math.round(v.decodeTime * 1000) + ' ms' : '-') + (j && j.clockStalled ? '   clock stalled' : ''),
+    ].join('\n');
+  }
+  function hideHint(p) { if (p.hint) { p.hint.remove(); p.hint = null; } }
+  function watchBuffer(p, durS, pos) {
+    var have = H264.buffered(p.jsm), now = Date.now();
+    if (p.hintWhy === 'behind' && now - p.behindAt > 120000) hideHint(p); // kept up for 2 minutes
+    if (have >= 20) { p.lowSince = 0; if (p.hintWhy === 'slow') hideHint(p); return; }
+    if (have >= 10 || !p.noteStart || now - p.noteStart < 60000 || (durS && durS - pos < p.bufferS + 40)) { p.lowSince = 0; return; }
+    p.lowSince = p.lowSince || now;
+    if (now - p.lowSince > 30000) hint(p, 'slow');
+  }
+
   function message(p, title, btnLabel, fn, detail) {
     hideMessage(p);
     buffering(p, false);
@@ -750,7 +822,8 @@
     if (p.native) return nStart(p, sec);
     stopStreams(p, true);
     hideMessage(p);
-    p.offset = sec; p.frames = 0; p.lastFrame = 0; p.stalled = false;
+    p.offset = sec; p.frames = 0; p.lastFrame = 0; p.stalled = false; p.lowSince = 0;
+    hideHint(p);
     p.playing = true; p.ended = false; p.startedAt = Date.now(); p.seekTarget = null;
     setIcon(p.ui.playBtn, 'pause');
     buffering(p, true);
@@ -774,15 +847,28 @@
     var c = el('canvas', { style: 'opacity:0' });
     p.ui.stage.insertBefore(c, p.ui.buffer);
     p.canvas = c;
-    var url = '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + v.toFixed(2);
+    // Seconds of video FSP sends ahead: a car on patchy mobile data rides out a dead zone
+    // that long. Less on older cars, which have less memory to spare.
+    var buffer = p.bufferS = H264.carTier() === 'new' ? 60 : 20;
+    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer; };
+    var url = at(v);
     p.fpsCount = 0; p.fpsAt = Date.now();
     p.noteStart = 0;
     var opts = {
       canvas: c, audio: true, streaming: true, pauseWhenHidden: false, preserveDrawingBuffer: false,
-      videoBufferSize: 4 * 1024 * 1024,
-      source: H264.fetchSource(null, function (err) { if (P === p && p.canvas === c) streamFailed(p, err); }),
+      buffer: buffer,
+      source: H264.fetchSource(null, function (err) { if (P === p && p.canvas === c) streamFailed(p, err); }, function () {
+        // A break before the title's end: carry on from where the data in hand ends.
+        var end = P === p && p.canvas === c && H264.dataEnd(p.jsm, v, (p.info && p.info.fps) || FPS);
+        return end && end < p.info.duration / 1000 - 1 ? at(end) : null;
+      }),
       fps: (p.info && p.info.fps) || FPS, backend: p.backend,
-      onBehind: function () { if (P === p && p.canvas === c) stepDown(p); },
+      onBehind: function () {
+        if (P !== p || p.canvas !== c) return;
+        if (!p.behindNoted) { p.behindNoted = true; carNote(p, 'fell behind'); }
+        p.behindAt = Date.now();
+        hint(p, 'behind');
+      },
       onVideoDecode: function () {
         if (P !== p || p.canvas !== c) return;
         p.frames++; p.fpsCount++;
@@ -792,39 +878,16 @@
         if (p.stalled) { p.stalled = false; buffering(p, false); }
       }
     };
-    p.jsm = p.codec === 'h264' ? H264.createPlayer(url, opts) : new JSMpeg.Player(url, H264.soundOptions(opts));
+    p.jsm = p.codec === 'h264' ? H264.createPlayer(url, opts) : H264.limitBuffer(new JSMpeg.Player(url, H264.soundOptions(opts)), buffer);
     p.jsm.volume = vol;
   }
 
   // The stream was refused (too many watching) or broke off (the network, a restart).
   function streamFailed(p, err) {
     var at = p.frames ? position(p) : p.offset;
-    // A step down to MPEG-1 that FSP has no room for (it costs six H.264 streams): back
-    // to what was playing, rather than nothing.
-    if (err.status === 429 && p.stepBack) {
-      p.codec = p.stepBack.codec; p.stepBack = null;
-      store('pd_codec', '');
-      toast('FSP is busy, so staying on H.264');
-      return start(p, at);
-    }
     stopStreams(p, true); p.playing = false; p.offset = at; setIcon(p.ui.playBtn, 'play');
     if (p.frames) report(p, 'paused');
     message(p, p.frames ? 'Lost the connection' : err.message, 'Try again', function () { start(p, at); });
-  }
-
-  // This car can't keep up: a step down (H264.nextStep), at most one per 15 s.
-  // Remembered for this car; tapping a quality tries H.264 again.
-  function stepDown(p) {
-    var next = H264.nextStep(p);
-    if (!next || Date.now() - (p.steppedAt || 0) < 15000) return;
-    p.steppedAt = Date.now();
-    carNote(p, 'stepped down');
-    toast(next.message);
-    if (next.codec === p.codec) return setQuality(p, next.q, true);
-    p.stepBack = { codec: p.codec };
-    p.codec = next.codec;
-    store('pd_codec', next.codec);
-    if (p.playing) start(p, position(p));
   }
 
   function stopStreams(p, snapshot) {
@@ -878,6 +941,8 @@
 
     // After a car's first full minute of canvas playback, a quiet note on how it went.
     if (!p.noted && p.noteStart && Date.now() - p.noteStart > 60000) { p.noted = true; carNote(p, 'first minute'); }
+    if (p.jsm) watchBuffer(p, durS, pos);
+    if (STATS) showStats(p);
     if (p.info.next && durS && durS - pos < 25 && !p.upShown) showUpNext(p, false);
     if (durS && pos >= durS - 0.6) return ended(p);
     if (Date.now() - p.reported > 10000) report(p, 'playing');
@@ -939,12 +1004,12 @@
   }
   function skip(p, delta) { if (p.info) seek(p, position(p) + delta); }
 
-  function setQuality(p, q, auto) {
-    store(p.native ? 'pd_qv' : 'pd_q', q);
+  // Picked by hand: kept for this car. From the hint (once): this session only.
+  function setQuality(p, q, once) {
+    if (!once) store(p.native ? 'pd_qv' : 'pd_q', q);
     p.q = q;
-    if (!p.native && !auto && p.codec === 'mpeg1' && p.backend && (p.info.codecs || []).indexOf('h264') >= 0) {
+    if (!p.native && p.codec === 'mpeg1' && p.backend && (p.info.codecs || []).indexOf('h264') >= 0) {
       p.codec = 'h264'; // a quality picked by hand: try H.264 again
-      store('pd_codec', '');
     }
     [].forEach.call(p.ui.seg.children, function (b) { b.classList.toggle('on', b.dataset.q === String(q)); });
     if (p.playing) start(p, position(p));
@@ -1048,17 +1113,19 @@
 
   // ---------- car note ----------
   // So the per-car defaults can be checked without anyone running the car check page:
-  // once per car (after its first minute) and whenever it has to step down, the canvas
+  // after the first minute of each title (every 20 min at most) and if it ever falls behind, the canvas
   // player saves a short note. It records the graphics chip, the decoder, the codec and
   // quality, the frame rate it managed against the source's, and whether sound is
   // playing. FSP keeps these in data/probe-reports.
 
   function carNote(p, why) {
-    if (p.native || !p.info) return;
-    if (why === 'first minute' && store('pd_carnote')) return; // once per car
+    if (p.native || !p.info || TEST_CAR) return;
+    // After the first minute of each title, at most every 20 minutes (the Car check page
+    // then shows what a car is playing now, and how it's going).
+    if (why === 'first minute' && Date.now() - (Number(store('pd_carnote')) || 0) < 20 * 60 * 1000) return;
     var note = H264.carNote(why, { codec: p.codec, backend: p.backend, q: p.q, fps: p.info.fps, frames: p.frames, since: p.noteStart, player: p.jsm, title: p.info.title });
     fetch('/api/probe-report', { method: 'POST', body: JSON.stringify(note), credentials: 'same-origin', keepalive: true }).catch(noop);
-    if (why === 'first minute') store('pd_carnote', '1');
+    if (why === 'first minute') store('pd_carnote', String(Date.now()));
   }
 
   // ---------- phone/computer player: Plex's HLS in a <video> ----------
