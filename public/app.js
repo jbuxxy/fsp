@@ -778,6 +778,14 @@
   // The stream was refused (too many watching) or broke off (the network, a restart).
   function streamFailed(p, err) {
     var at = p.frames ? position(p) : p.offset;
+    // A step down to MPEG-1 that FSP has no room for (it costs six H.264 streams): back
+    // to what was playing, rather than nothing.
+    if (err.status === 429 && p.stepBack) {
+      p.codec = p.stepBack.codec; p.stepBack = null;
+      store('pd_codec', '');
+      toast('FSP is busy, so staying on H.264');
+      return start(p, at);
+    }
     stopStreams(p, true); p.playing = false; p.offset = at; setIcon(p.ui.playBtn, 'play');
     if (p.frames) report(p, 'paused');
     message(p, p.frames ? 'Lost the connection' : err.message, 'Try again', function () { start(p, at); });
@@ -792,6 +800,7 @@
     carNote(p, 'stepped down');
     toast(next.message);
     if (next.codec === p.codec) return setQuality(p, next.q, true);
+    p.stepBack = { codec: p.codec };
     p.codec = next.codec;
     store('pd_codec', next.codec);
     if (p.playing) start(p, position(p));
