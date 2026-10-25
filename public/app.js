@@ -877,6 +877,11 @@
         if (P !== p || p.canvas !== c) return;
         if (state === 'playing') { p.stalled = false; if (p.frames) buffering(p, false); }
         else if (state === 'buffering' && p.frames) buffering(p, true);
+        // The device's sound stopped moving (iOS after a lock): a tap starts it anew, here.
+        if (why === 'sound') {
+          var at = position(p);
+          return message(p, 'Tap to continue', 'Play', function () { H264.dropSound(); start(p, at); });
+        }
         if (why === 'dry') {
           var now = Date.now();
           p.rebuffers = (p.rebuffers || []).filter(function (t) { return now - t < 180000; });
@@ -948,7 +953,13 @@
       if (document.visibilityState === 'visible' && now - (p.resumedAt || 0) > 2000) { p.resumedAt = now; ctx.resume().catch(noop); }
       if (document.visibilityState === 'visible' && now - p.soundStoppedAt > 5000 && !p.ui.msg) {
         var j = p.jsm;
-        message(p, 'Tap to turn on sound', 'Play', function () { if (j.audioOut.unlock) j.audioOut.unlock(noop); ctx.resume().catch(noop); });
+        var from = position(p);
+        message(p, 'Tap to turn on sound', 'Play', function () {
+          if (j.audioOut.unlock) j.audioOut.unlock(noop);
+          ctx.resume().catch(noop);
+          // Still not going: fresh sound, started by this tap.
+          setTimeout(function () { if (P === p && p.jsm === j && ctx.state !== 'running') { H264.dropSound(); start(p, from); } }, 600);
+        });
       }
     } else if (p.soundStoppedAt) {
       p.soundStoppedAt = 0;
