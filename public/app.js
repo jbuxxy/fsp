@@ -21,8 +21,8 @@
   // else plays Plex's HLS in a regular <video>, decoded by the device's own hardware.
   // ?player=canvas forces the canvas player, for trying it on a computer.
   var NATIVE = !IS_TESLA && !/[?&]player=canvas\b/.test(location.search);
-  // TEMPORARY: ?player=canvas&tier=new&stats plays on a phone as a Ryzen car would, with a
-  // live readout (and no car notes). Remove once done testing.
+  // ?player=canvas&tier=new&stats ("Play like a Tesla", on the Car check page): a phone or
+  // computer plays as a Ryzen car would, with a live readout (and no car notes).
   var TEST_CAR = /[?&]tier=(new|old)\b/.test(location.search);
   var STATS = /[?&]stats\b/.test(location.search);
 
@@ -295,8 +295,6 @@
       el('div', null, el('b', { text: me.username }), el('div', { class: 'sub', text: me.isOwner ? 'Server owner' : 'Guest of ' + (me.owner || 'this server') }))));
     // Owner only (the page itself is locked to the owner too)
     if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car check'));
-    // TEMPORARY: this browser plays as a Ryzen Tesla would (see TEST_CAR).
-    if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/?player=canvas&tier=new&stats' }, icon('play'), 'Play like a Tesla'));
     if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser check'));
     sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
       api('/auth/logout', { method: 'POST' }).then(function () { location.replace('/'); });

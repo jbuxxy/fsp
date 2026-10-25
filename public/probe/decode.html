@@ -52,12 +52,17 @@
   .link-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
   .link-row select{font:inherit;font-size:15px;min-height:40px;padding:0 12px;border-radius:12px;background:var(--card);color:var(--text);border:1px solid var(--line)}
   button.small{font-size:14px;min-height:40px;padding:0 14px}
+  .try{display:flex;align-items:center;gap:14px;margin-top:14px;padding:16px 18px;border-radius:18px;background:var(--card);border:1px solid var(--line);text-decoration:none;color:inherit}
+  .try b{display:block;font-size:18px}
+  .try span{color:var(--muted)}
+  .try i{margin-left:auto;font-style:normal;font-size:22px}
   .empty{color:var(--muted);background:var(--card);border:1px dashed var(--line);border-radius:18px;padding:22px;margin-top:14px}
 </style>
 </head>
 <body>
 <div class="top"><a class="back" href="/" aria-label="Back to FSP">←</a><h1>Car check</h1></div>
-<div class="sub">For you as the server owner. Every car saves a short note on its own after its first minute of playback and whenever it has to step down; they're all below.</div>
+<div class="sub">For you as the server owner. Every car saves a short note on its own after its first minute of playback and if it falls behind; they're all below.</div>
+<a class="try" href="/?player=canvas&amp;tier=new&amp;stats"><div><b>Play like a Tesla</b><span>This browser plays as a Ryzen Tesla would (720p, a minute in hand), with a live readout and a Start test that sends its readings to FSP.</span></div><i>→</i></a>
 
 <h2>Cars seen</h2>
 <div class="sub" id="carsSub">How each car is doing in FSP's car player.</div>

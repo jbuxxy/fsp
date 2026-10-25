@@ -93,8 +93,8 @@ api.post('/admin/car-alias', express.json({ limit: '4kb' }), (req, res) => {
   res.json({ ok: true });
 });
 
-// TEMPORARY: the owner's phone playing as a Tesla ("Play like a Tesla"): its readings,
-// a line each, for Claude to follow while it runs.
+// "Play like a Tesla" (the Car check page): the owner's Start test readings, a line each,
+// to follow while it runs (data/probe-reports/phone-test.jsonl).
 const PHONE_TEST = path.join(store.REPORTS_DIR, 'phone-test.jsonl');
 api.post('/admin/phone-test', express.json({ limit: '8kb' }), (req, res) => {
   if (!req.session.isOwner) return res.status(404).end();
