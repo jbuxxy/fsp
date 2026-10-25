@@ -76,10 +76,8 @@ api.get('/admin/now-playing', (req, res) => {
   const aliases = readAliases();
   res.json(stream.nowPlaying().map((n) => ({ ...n, user: aliases[n.user] || n.user, alias: aliases[n.user] ? n.user : undefined })));
 });
-const ALIASES = path.join(store.REPORTS_DIR, 'aliases.json');
-function readAliases() {
-  try { return JSON.parse(fs.readFileSync(ALIASES, 'utf8')); } catch (e) { return {}; }
-}
+const ALIASES = 'probe-reports/aliases.json'; // in REPORTS_DIR, through the store
+const readAliases = () => store.read(ALIASES, {});
 // { from, to }: from's notes show under to; no to: unlinked.
 api.post('/admin/car-alias', express.json({ limit: '4kb' }), (req, res) => {
   if (!req.session.isOwner) return res.status(404).end();
@@ -91,7 +89,7 @@ api.post('/admin/car-alias', express.json({ limit: '4kb' }), (req, res) => {
     for (const k of Object.keys(aliases)) if (aliases[k] === from) aliases[k] = to; // no chains
   } else delete aliases[from];
   fs.mkdirSync(store.REPORTS_DIR, { recursive: true });
-  fs.writeFileSync(ALIASES, JSON.stringify(aliases, null, 1), { mode: 0o600 });
+  store.write(ALIASES, aliases);
   res.json({ ok: true });
 });
 

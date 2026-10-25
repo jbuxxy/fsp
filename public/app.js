@@ -263,7 +263,7 @@
       me.thumb ? el('img', { src: me.thumb, alt: '', onerror: function () { this.replaceWith(document.createTextNode(initial())); } }) : initial());
 
     app.appendChild(el('header', { class: 'top' },
-      el('div', { class: 'logo', onclick: function () { location.hash = '#/'; } },
+      el('div', { class: 'logo', role: 'link', 'aria-label': 'Home', onclick: goHome },
         logoMark(), wordmark()),
       el('label', { class: 'search' }, icon('search'), searchInput),
       av));
@@ -271,6 +271,13 @@
     app.appendChild(viewEl);
   }
   function initial() { return (me.username || '?').charAt(0).toUpperCase(); }
+
+  // The logo: the home page, from anywhere. Already there (route() keeps a page it's
+  // showing, for coming back from the player): drawn afresh, from the top.
+  function goHome() {
+    if (location.hash.replace(/^#\/?/, '') === '') { lastView = ''; viewHome(null); window.scrollTo(0, 0); }
+    else location.hash = '#/';
+  }
 
   function setView() {
     var v = el('main', { id: 'view' });
@@ -744,8 +751,12 @@
     if (IS_TESLA || !p || p.native || !p.playing || !p.jsm || away < 2000) return;
     var at = position(p);
     stopStreams(p, true); p.playing = false; p.offset = at; setIcon(p.ui.playBtn, 'play');
-    message(p, 'Tap to continue', 'Play', function () { H264.dropSound(); start(p, at); });
+    tapToContinue(p, at);
   });
+  // Fresh sound (and picture), started by the tap iOS insists on, from where it was.
+  function tapToContinue(p, at) {
+    message(p, 'Tap to continue', 'Play', function () { H264.dropSound(); start(p, at); });
+  }
 
   function buffering(p, on) { p.ui.buffer.classList.toggle('hidden', !on); }
 
@@ -897,10 +908,7 @@
         if (state === 'playing') { p.stalled = false; if (p.frames) buffering(p, false); }
         else if (state === 'buffering' && p.frames) buffering(p, true);
         // The device's sound stopped moving (iOS after a lock): a tap starts it anew, here.
-        if (why === 'sound') {
-          var at = position(p);
-          return message(p, 'Tap to continue', 'Play', function () { H264.dropSound(); start(p, at); });
-        }
+        if (why === 'sound') return tapToContinue(p, position(p));
         if (why === 'dry') {
           var now = Date.now();
           p.rebuffers = (p.rebuffers || []).filter(function (t) { return now - t < 180000; });
