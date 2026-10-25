@@ -731,6 +731,22 @@
   }
   document.addEventListener('pointerdown', function () { if (P && P.ui.ui.classList.contains('off')) showUI(P); }, true);
 
+  // Back after the phone was locked (or the page away) for a while: iOS hands the sound
+  // back stuck, and the canvas may not show new pictures until it's made anew. One tap
+  // starts both fresh, from where it paused (the player paused when the page was hidden).
+  var hiddenAt = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+    var p = P, away = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    // Not in a Tesla (its screen doesn't lock; a camera view over the browser hides it,
+    // and the player carries on by itself after).
+    if (IS_TESLA || !p || p.native || !p.playing || !p.jsm || away < 2000) return;
+    var at = position(p);
+    stopStreams(p, true); p.playing = false; p.offset = at; setIcon(p.ui.playBtn, 'play');
+    message(p, 'Tap to continue', 'Play', function () { H264.dropSound(); start(p, at); });
+  });
+
   function buffering(p, on) { p.ui.buffer.classList.toggle('hidden', !on); }
 
   // A quiet hint when the car can't keep up: never switches by itself, one tap to the next
@@ -845,6 +861,9 @@
   }
 
   function openVideo(p, v) {
+    // The canvas player's sound is the page's Web Audio, which an iPhone's silent switch
+    // mutes (a <video>'s sound isn't): say it's media playback, as a video's is.
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older Safari */ }
     p.vOff = v;
     var c = el('canvas', { style: 'opacity:0' });
     p.ui.stage.insertBefore(c, p.ui.buffer);
