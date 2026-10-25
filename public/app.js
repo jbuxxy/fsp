@@ -759,7 +759,8 @@
     var j = p.jsm, out = j && j.audioOut, v = j && j.video;
     return {
       title: p.info && p.info.title, q: p.q, codec: p.codec, backend: p.backend, tier: H264.carTier(), target: p.bufferS,
-      pos: Math.round(position(p)), have: j ? +H264.buffered(j).toFixed(1) : null, sound: out ? +out.enqueuedTime.toFixed(1) : null,
+      pos: Math.round(position(p)), have: j ? +H264.buffered(j).toFixed(1) : null, sound: j && j.steady ? +j.steady.ahead().toFixed(1) : out ? +out.enqueuedTime.toFixed(1) : null,
+      state: j && j.steady ? j.steady.state : null, rebuffers: (p.rebuffers || []).length, wake: wakeState, restarts: (v && v.restarts) || 0,
       fps: parseInt(p.ui.fps.textContent, 10) || 0, gaps: (out && out.gaps) || 0, waiting: v && v.queue ? v.queue.length : null,
       decodeMs: v && v.decodeTime != null ? Math.round(v.decodeTime * 1000) : null, clockStalled: !!(j && j.clockStalled),
       stalled: !!p.stalled, hint: p.hint ? p.hintWhy : null, playing: !!p.playing,
@@ -829,6 +830,7 @@
     buffering(p, true);
     showUI(p);
     openVideo(p, sec);
+    keepAwake(true); // here too: usually from a tap, which some browsers want for it
     // Sound needs a tap when the browser hasn't let this page play any yet.
     var jsm = p.jsm;
     setTimeout(function () {
@@ -868,6 +870,19 @@
         if (!p.behindNoted) { p.behindNoted = true; carNote(p, 'fell behind'); }
         p.behindAt = Date.now();
         hint(p, 'behind');
+      },
+      // The buffered player's state: buffering (the spinner), playing, or paused (the
+      // page hidden). Running dry twice in 3 minutes: the connection can't keep up.
+      onState: function (state, why) {
+        if (P !== p || p.canvas !== c) return;
+        if (state === 'playing') { p.stalled = false; if (p.frames) buffering(p, false); }
+        else if (state === 'buffering' && p.frames) buffering(p, true);
+        if (why === 'dry') {
+          var now = Date.now();
+          p.rebuffers = (p.rebuffers || []).filter(function (t) { return now - t < 180000; });
+          if (p.rebuffers.push(now) >= 2) hint(p, 'slow');
+        }
+        if (testRun) testSend({ ev: 'state', state: state, why: why || null, pos: Math.round(position(p)), have: p.jsm ? +H264.buffered(p.jsm).toFixed(1) : null });
       },
       onVideoDecode: function () {
         if (P !== p || p.canvas !== c) return;
@@ -940,6 +955,11 @@
       if (p.ui.msg && /sound/.test(p.ui.msg.textContent)) hideMessage(p);
     }
 
+    // A buffered player paused (the page was hidden), or buffering while data still comes:
+    // not a lost connection.
+    var steady = p.jsm && p.jsm.steady;
+    if (steady && (steady.state === 'paused' || (steady.state === 'buffering' && Date.now() - (p.jsm.source.lastByte || 0) < 15000))) p.lastFrame = Date.now();
+
     if (p.frames > 0) {
       var since = Date.now() - p.lastFrame;
       if (since > 1500 && !p.stalled && !nearEnd) { p.stalled = true; buffering(p, true); }
@@ -969,16 +989,16 @@
   // The screen kept on while the canvas plays: a playing <video> keeps it on by itself,
   // a canvas doesn't, and a phone that went to sleep stopped the sound under the player.
   // The browser lets it go when the page is hidden; asked for again when it's back.
-  var wake = null, waking = false, wakeFailed = 0;
+  var wake = null, waking = false, wakeFailed = 0, wakeState = navigator.wakeLock ? 'off' : 'unsupported';
   function keepAwake(on) {
     if (!navigator.wakeLock) return;
     if (on && !wake && !waking && document.visibilityState === 'visible' && Date.now() - wakeFailed > 10000) {
       waking = true;
       navigator.wakeLock.request('screen').then(function (w) {
-        waking = false; wake = w;
-        w.addEventListener('release', function () { if (wake === w) wake = null; });
-      }, function () { waking = false; wakeFailed = Date.now(); });
-    } else if (!on && wake) { wake.release().catch(noop); wake = null; }
+        waking = false; wake = w; wakeState = 'on';
+        w.addEventListener('release', function () { if (wake === w) { wake = null; wakeState = 'released'; } });
+      }, function (e) { waking = false; wakeFailed = Date.now(); wakeState = 'refused: ' + ((e && e.name) || 'error'); });
+    } else if (!on && wake) { wake.release().catch(noop); wake = null; wakeState = 'off'; }
   }
 
   function report(p, state, posOverride) {
