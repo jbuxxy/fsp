@@ -361,16 +361,20 @@
   // { codec, q, backend } for this car: H.264 when the server can encode it (serverCodecs)
   // and this browser can decode it (WebCodecs, else WebAssembly), unless this car had to
   // fall back before (saved.codec 'mpeg1'); MPEG-1 otherwise. Quality: the car's own
-  // (saved.q), else 720p on newer cars (AMD) and 480p on older or unknown ones.
+  // (saved.q), else 1080p on newer cars (AMD) and 720p on older or unknown ones, never
+  // above what the car and codec can take (maxQ).
   function choose(serverCodecs, saved) {
     saved = saved || {};
     decodeMatrix(); // ready by the time this car's first note is written
     return support().then(function (sup) {
       var backend = sup.webcodecs ? 'webcodecs' : sup.wasm ? 'wasm' : null;
       var h264 = !!backend && (serverCodecs || []).indexOf('h264') >= 0 && saved.codec !== 'mpeg1';
-      return { codec: h264 ? 'h264' : 'mpeg1', q: Number(saved.q) || (carTier() === 'new' ? 720 : 480), backend: backend };
+      var codec = h264 ? 'h264' : 'mpeg1';
+      return { codec: codec, q: Math.min(Number(saved.q) || 1080, maxQ(codec)), backend: backend };
     });
   }
+  // 1080p for newer cars over H.264; 720p for older ones, and for MPEG-1 on any car.
+  function maxQ(codec) { return carTier() === 'new' && codec !== 'mpeg1' ? 1080 : 720; }
 
   // A car's quiet note for FSP's Car check page. s: { codec, backend, q, fps (the
   // source's), frames, since (the stream's first picture), player, title }.
@@ -898,7 +902,7 @@
   }
 
   window.H264 = {
-    support: support, carTier: carTier, gpuName: gpuName, createPlayer: createPlayer,
+    support: support, carTier: carTier, maxQ: maxQ, gpuName: gpuName, createPlayer: createPlayer,
     fetchSource: fetchSource, limitBuffer: limitBuffer, buffered: buffered, dataEnd: dataEnd, choose: choose, carNote: carNote, snapshot: snapshot, decodeMatrix: decodeMatrix, CODECS: CODECS,
     // For an MPEG-1 JSMpeg.Player: the same sound handling as createPlayer's.
     soundOptions: function (options) { cushionSound(); syncPictures(); return bufferOptions(options); },

@@ -52,6 +52,15 @@ test('ffmpeg arguments for each codec and decoder', () => {
   assert.equal(at(mpeg, '-c:v'), 'mpeg1video');
   assert.equal(at(mpeg, '-vf'), 'fps=24,scale_vaapi=w=854:h=-2:format=yuv420p,hwdownload,format=yuv420p');
   assert.ok(mpeg.includes('-an'));
+
+  // 1080p: H.264 only; MPEG-1 asked for it gets 720p.
+  assert.equal(stream.qualityOf('1080'), 1080);
+  assert.deepEqual(h264Size(src, 1080), { w: 1920, h: 1088 });
+  const full = videoArgs({ ...src, hdr: false }, 'tok', 0, 1080, true, false, 'h264');
+  assert.equal(at(full, '-vf'), 'fps=24,scale_vaapi=w=1920:h=1088:format=nv12');
+  assert.equal(at(full, '-b:v'), '3500k');
+  const mpegFull = videoArgs({ ...src, hdr: false }, 'tok', 0, 1080, true, false, 'mpeg1');
+  assert.equal(at(mpegFull, '-vf'), 'fps=24,scale_vaapi=w=1280:h=-2:format=yuv420p,hwdownload,format=yuv420p');
 });
 
 test('without a working iGPU encoder, every canvas stream is MPEG-1', () => {

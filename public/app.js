@@ -619,11 +619,11 @@
     if (P && P.id === id) return;
     closePlayer();
     var p = P = {
-      // Canvas (the car): a remembered choice, else 720p on newer cars (AMD) and 480p on
-      // older or unknown ones; H.264 unless this car had to fall back to MPEG-1.
-      // The car's quality comes from its model (720p on newer cars, 480p on older), or the
-      // one picked by hand; it doesn't step down by itself.
-      id: id, q: NATIVE ? store('pd_qv') || 'orig' : parseInt(store('pd_q'), 10) || (window.H264 && H264.carTier() === 'new' ? 720 : 480),
+      // Canvas (the car): a remembered choice, else 1080p on newer cars (AMD) and 720p on
+      // older or unknown ones; H.264 unless this car had to fall back to MPEG-1 (720p).
+      // The car's quality comes from its model, or the one picked by hand; it doesn't
+      // step down by itself.
+      id: id, q: NATIVE ? store('pd_qv') || 'orig' : Math.min(parseInt(store('pd_q'), 10) || 1080, window.H264 ? H264.maxQ() : 720),
       codec: 'h264', backend: null, offset: t || 0, frames: 0, vOff: null,
       playing: false, ended: false, info: null, lastFrame: 0, reported: 0,
       jsm: null, canvas: null, ui: {}, native: NATIVE
@@ -644,8 +644,9 @@
         if (P !== p) return;
         p.codec = c.codec; p.q = c.q; p.backend = c.backend;
         var force = /[?&]h264=(wasm|webcodecs|off)\b/.exec(location.search); // for testing either decoder, or MPEG-1
-        if (force && force[1] === 'off') p.codec = 'mpeg1';
+        if (force && force[1] === 'off') { p.codec = 'mpeg1'; p.q = Math.min(p.q, H264.maxQ('mpeg1')); }
         else if (force && p.codec === 'h264') p.backend = force[1];
+        markQuality(p);
         start(p, p.offset);
       });
     }).catch(function (e) { if (P === p) message(p, "Couldn't open this title", 'Back', goBack, e.message); });
@@ -665,11 +666,13 @@
     u.scrub = el('div', { class: 'scrub' }, el('div', { class: 'track' }, u.fill), u.knob, u.tip);
     u.fps = el('span', { class: 'fps' });
     u.buffer = el('div', { class: 'p-buffer' }, el('div', { class: 'spin' }));
-    // The car's canvas: 360/480/720. Phones and computers: full quality by default.
-    var choices = p.native ? [['orig', 'Original'], ['1080', '1080p'], ['720', '720p'], ['480', '480p']]
-      : [[360, '360p'], [480, '480p'], [720, '720p']];
+    // The car's canvas: 360/480/720, and 1080 on newer cars. Phones and computers: full
+    // quality by default.
+    var choices = p.native ? [['orig', 'Original'], ['1080', '1080p', 'FHD'], ['720', '720p', 'HD'], ['480', '480p']]
+      : [[360, '360p'], [480, '480p'], [720, '720p', 'HD']].concat(H264.maxQ() > 720 ? [[1080, '1080p', 'FHD']] : []);
     var qs = el('div', { class: 'seg' }, choices.map(function (c) {
-      return el('button', { class: String(c[0]) === String(p.q) ? 'on' : '', 'data-q': c[0], onclick: function () { setQuality(p, c[0]); } }, c[1]);
+      return el('button', { class: String(c[0]) === String(p.q) ? 'on' : '', 'data-q': c[0], onclick: function () { setQuality(p, c[0]); } },
+        c[1], c[2] && el('small', { text: c[2] }));
     }));
     u.seg = qs;
     var volIn = el('input', { type: 'range', min: 0, max: 100, value: Math.round(vol * 100), 'aria-label': 'Volume' });
@@ -765,7 +768,7 @@
   // Closed: not again for this title.
   var HINTS = { slow: 'Slow connection', behind: 'Struggling to keep up' };
   function hint(p, why) {
-    var to = p.q > 480 ? 480 : p.q > 360 ? 360 : 0;
+    var to = p.q > 720 ? 720 : p.q > 480 ? 480 : p.q > 360 ? 360 : 0;
     if (!to || p.hint || p.hintClosed) return;
     p.hintWhy = why;
     p.hint = el('div', { class: 'p-hint', role: 'status' },
@@ -1100,8 +1103,12 @@
     if (!p.native && p.codec === 'mpeg1' && p.backend && (p.info.codecs || []).indexOf('h264') >= 0) {
       p.codec = 'h264'; // a quality picked by hand: try H.264 again
     }
-    [].forEach.call(p.ui.seg.children, function (b) { b.classList.toggle('on', b.dataset.q === String(q)); });
+    if (!p.native) p.q = Math.min(q, H264.maxQ(p.codec)); // MPEG-1 still stops at 720p
+    markQuality(p);
     if (p.playing) start(p, position(p));
+  }
+  function markQuality(p) {
+    [].forEach.call(p.ui.seg.children, function (b) { b.classList.toggle('on', b.dataset.q === String(p.q)); });
   }
 
   function paintScrub(p, pos, durS) {

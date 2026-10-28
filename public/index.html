@@ -270,9 +270,12 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .scrub.drag .tip{display:block}
 .p-row{display:flex; align-items:center; gap:14px; margin-top:14px; flex-wrap:wrap}
 .p-row .grow{flex:1}
-.seg{display:inline-flex; padding:5px; border-radius:999px; background:rgba(255,255,255,.1); border:1px solid var(--line)}
-.seg button{min-height:52px; padding:0 20px; border-radius:999px; font-weight:800; font-size:17px; color:#cfcfd8}
-.seg button.on{background:#fff; color:#111}
+.seg{display:inline-flex; gap:4px; padding:5px; border-radius:999px; background:var(--glass-2); border:1px solid var(--line); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px)}
+.seg button{display:inline-flex; align-items:center; min-height:52px; padding:0 20px; border-radius:999px; font-weight:800; font-size:17px; color:#b8b8c4; font-variant-numeric:tabular-nums; transition:background .2s, color .2s, box-shadow .2s, transform .12s var(--ease)}
+.seg button:active{transform:scale(.96)}
+.seg button small{margin-left:6px; font-size:11px; font-weight:800; letter-spacing:.08em; opacity:.7}
+.seg button.on{background:linear-gradient(135deg,var(--gold-2),var(--gold)); color:var(--gold-ink); box-shadow:0 8px 24px -8px rgba(229,160,13,.6)}
+.seg button.on small{opacity:.75}
 .vol{display:flex; align-items:center; gap:12px; font-size:26px}
 .vol input{width:clamp(110px,14vw,200px); accent-color:var(--gold)}
 .p-buffer{position:absolute; inset:0; display:grid; place-items:center; pointer-events:none}
@@ -406,6 +409,7 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
   .p-row{gap:10px; margin-top:6px}
   .seg{padding:4px}
   .seg button{min-height:38px; padding:0 12px; font-size:14px}
+  .seg button small{margin-left:4px; font-size:9px}
   .upnext{left:14px; right:14px; width:auto; bottom:160px; padding:14px}
   .upnext .t{font-size:17px}
   .p-msg h3{font-size:22px}

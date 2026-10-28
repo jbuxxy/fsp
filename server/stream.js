@@ -58,6 +58,7 @@ const QUALITY = {
   360: { width: 640, bitrate: '700k' },
   480: { width: 854, bitrate: '1100k' },
   720: { width: 1280, bitrate: '1800k' },
+  1080: { width: 1920, bitrate: '3500k' }, // H.264 only (newer cars): MPEG-1 stops at 720p
 };
 const qualityOf = (q) => (QUALITY[q] ? Number(q) : 720);
 
@@ -233,7 +234,7 @@ const TONEMAP = 'tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709';
 
 // What differs per codec: the device setup, the filters and the encoder.
 function codecArgs(src, q, hw, codec) {
-  const { width, bitrate } = QUALITY[q];
+  const { width, bitrate } = QUALITY[codec === 'h264' ? q : Math.min(q, 720)];
   const rate = ['-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bitrate, '-bf', '0'];
   if (codec === 'h264') {
     const { w, h } = h264Size(src, q);

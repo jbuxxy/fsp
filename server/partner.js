@@ -42,7 +42,7 @@ router.get('/info', wrap(async (req, res) => {
 
 // The party's shared car stream. key: one stretch of continuous party playback
 // (Frunk changes it on pause, seek or a new title); pos: where it starts, in seconds;
-// codec (h264 | mpeg1) and q (360 | 480 | 720): what this car plays.
+// codec (h264 | mpeg1) and q (360 | 480 | 720 | 1080): what this car plays.
 router.get('/party', wrap(async (req, res) => {
   const { id, key, pos } = req.query;
   if (!library.isKey(id) || !/^[\w:.-]{1,120}$/.test(String(key || ''))) return res.status(400).end();

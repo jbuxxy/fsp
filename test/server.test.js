@@ -50,11 +50,11 @@ test("Car check: what each person is playing now (owner only)", async (t) => {
   const { srv } = await setup(t);
   const now = (who = 'owner') => fetch(`${srv.base}/api/admin/now-playing`, { headers: { cookie: srv.cookie[who] } });
   assert.equal((await now('friend')).status, 404);
-  const r = await fetch(`${srv.base}/api/video?id=10&q=720&codec=h264&offset=0&buffer=30`, { headers: { cookie: srv.cookie.friend } });
+  const r = await fetch(`${srv.base}/api/video?id=10&q=1080&codec=h264&offset=0&buffer=30`, { headers: { cookie: srv.cookie.friend } });
   const reader = r.body.getReader();
   await reader.read();
   const [n] = await (await now()).json();
-  assert.deepEqual([n.user, n.q, n.codec, n.buffer], ['friend', 720, 'h264', 30]);
+  assert.deepEqual([n.user, n.q, n.codec, n.buffer], ['friend', 1080, 'h264', 30]);
   assert.ok(n.title);
   await reader.cancel();
   const deadline = Date.now() + 4000;
