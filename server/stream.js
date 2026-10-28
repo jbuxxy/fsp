@@ -64,6 +64,7 @@ const qualityOf = (q) => (QUALITY[q] ? Number(q) : 720);
 
 // ---------- source resolution ----------
 
+const TEXT_SUBS = new Set(['srt', 'subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'vtt', 'text']);
 const itemCache = new Map(); // `${token}:${id}` → { at, item }: the copy that plays, for any quality
 
 // Pick the version closest to (but not below) the target height, so a 1080p copy is used
@@ -78,7 +79,15 @@ function pickSource(item, q) {
   const streams = part.Stream || [];
   const audio = streams.find((s) => s.streamType === 2 && s.selected) || streams.find((s) => s.streamType === 2);
   const video = streams.find((s) => s.streamType === 1) || {};
+  const name = (s) => s.extendedDisplayTitle || s.displayTitle || s.title || s.language || `Track ${s.index}`;
   return {
+    // The tracks there are to pick from: sound by its index in the file (what ffmpeg maps),
+    // subtitles by Plex's id (text ones only: the car draws them itself).
+    audios: streams.filter((s) => s.streamType === 2 && s.index != null).map((s) => ({ id: s.index, title: name(s), selected: s === audio })),
+    subs: streams.filter((s) => s.streamType === 3 && TEXT_SUBS.has(String(s.codec || '').toLowerCase()))
+      .map((s) => ({ id: s.id, title: name(s), selected: !!s.selected, index: s.index, key: s.key || null })),
+    partId: part.id,
+    previews: part.indexes === 'sd', // Plex made scrub pictures for it
     url: plex.PLEX_URL + part.key,
     duration: item.duration || part.duration || chosen.duration || 0,
     audioIndex: audio && audio.index != null ? audio.index : null,
@@ -212,7 +221,9 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   const m = src.item || {};
   s.now = { user: session.username, title: m.grandparentTitle ? `${m.grandparentTitle} · ${m.title}` : m.title, q, codec, buffer: opts.buffer || 0, since: Date.now() };
   console.log(`[stream] video ${session.username} id=${id} q=${q} ${codec} from ${src.videoCodec}${src.hdr ? ' HDR' : ''} at ${offset.toFixed(1)}s (${useHw ? 'vaapi' : 'software'} decode)`);
-  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.boost !== false);
+  // A sound track picked in the player: one of this version's own.
+  if (opts.audioIndex != null && src.audios.some((a) => a.id === opts.audioIndex)) src.audioIndex = opts.audioIndex;
+  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
 }
 
@@ -263,13 +274,19 @@ function codecArgs(src, q, hw, codec) {
 // quiet passages and a limiter keeps the peaks clean. On an action film's 5.1 track:
 // quiet passages +8 dB, loud ones +1.6, true peak -1.3 dBFS. No lookahead to speak of
 // (5 ms), so it doesn't delay the start the way loudnorm or dynaudnorm would.
-const AUDIO_BOOST = 'aresample=ochl=stereo:clev=1:slev=0.5,'
-  + 'acompressor=threshold=-28dB:ratio=3:attack=20:release=300:makeup=4,alimiter=limit=0.8:level=disabled';
+// Night: quiet passages where Boost puts them, the loud ones ~4 dB under Boost's (LRA
+// 5.8 LU against 9.2), for quiet passengers. sound: 0 the film's own mix, 1 boost, 2 night.
+const FOLD = 'aresample=ochl=stereo:clev=1:slev=0.5';
+const SOUND = {
+  1: `${FOLD},acompressor=threshold=-28dB:ratio=3:attack=20:release=300:makeup=4,alimiter=limit=0.8:level=disabled`,
+  2: `${FOLD},acompressor=threshold=-34dB:ratio=5:attack=10:release=250:makeup=6,alimiter=limit=0.8:level=disabled`,
+};
+const soundOf = (v) => (v === '0' || v === '2' ? Number(v) : 1);
 
 // buffer: seconds to send at once at the start (as fast as the iGPU encodes them), then
 // real time, staying that far ahead: a car with that much in hand rides out a dead zone.
-// 0: real time from the start (a Watch Party's live stream). boost: AUDIO_BOOST.
-function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0, boost = true) {
+// 0: real time from the start (a Watch Party's live stream). sound: SOUND's key, or 0.
+function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0, sound = 1) {
   const c = codecArgs(src, q, hw, codec);
   return [
     ...c.device,
@@ -277,7 +294,7 @@ function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', bu
     ...inputArgs(src, token, offset),
     '-map', '0:V:0', '-sn', '-dn', // capital V skips cover-art "video" streams
     ...(audio
-      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(boost ? ['-af', AUDIO_BOOST] : []),
+      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(SOUND[sound] ? ['-af', SOUND[sound]] : []),
         '-c:a', 'mp2', '-b:a', '192k', '-ar', '44100', '-ac', '2']
       : ['-an']),
     // Frames are dropped to the output rate first, so nothing after works on extras.
@@ -367,13 +384,14 @@ const wrap = (fn) => (req, res) =>
 
 const router = express.Router();
 
-// The player's video, sound included: /api/video?id=&q=&codec=&offset=&boost=.
+// The player's video, sound included: /api/video?id=&q=&codec=&offset=&sound=&audio=
+// (sound: 0 the film's mix, 1 boost, 2 night; audio: a sound track's index).
 router.get('/video', wrap(async (req, res) => {
   if (!auth.sameOrigin(req)) return res.status(403).json({ error: 'Bad origin' });
   if (!library.isKey(req.query.id)) return res.status(400).json({ error: 'Bad id' });
   const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
   await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
-    { codec: req.query.codec, audio: true, buffer, boost: req.query.boost !== '0' });
+    { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null });
 }));
 
 // What the player needs before starting: title, duration, resume point, next episode.
@@ -391,8 +409,64 @@ router.get('/play/:id', wrap(async (req, res) => {
     codecs: canvasCodecs,
     busy,
     next,
+    audios: src.audios,
+    subs: src.subs.map(({ id, title, selected }) => ({ id, title, selected })),
+    // Where the intro and the credits are (episodes Plex has analysed), in ms.
+    markers: (m.Marker || []).filter((k) => k.type === 'intro' || k.type === 'credits')
+      .map((k) => ({ type: k.type, start: k.startTimeOffset, end: k.endTimeOffset })),
+    preview: src.previews ? `/library/parts/${src.partId}/indexes/sd/` : null,
   });
 }));
+
+// A text subtitle track as cues, [{ s, e, t }] (seconds, text): from its own file next to
+// the video, or read out of the video by ffmpeg (once; kept an hour, the last 20).
+const subCache = new Map();
+router.get('/subs/:id', wrap(async (req, res) => {
+  if (!library.isKey(req.params.id) || !/^\d{1,12}$/.test(req.query.stream || '')) return res.status(400).json({ error: 'Bad id' });
+  const src = await resolve(req.session, req.params.id, qualityOf(req.query.q));
+  const sub = src.subs.find((x) => String(x.id) === req.query.stream);
+  if (!sub) return res.status(404).json({ error: 'Not found' });
+  const key = `${src.partId}:${sub.id}`;
+  let hit = subCache.get(key);
+  if (!hit || Date.now() - hit.at > 3600000) {
+    hit = { at: Date.now(), cues: readSubs(src, sub, req.session.serverToken) };
+    subCache.set(key, hit);
+    hit.cues.catch(() => subCache.delete(key));
+    while (subCache.size > 20) subCache.delete(subCache.keys().next().value);
+  }
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.json(await hit.cues);
+}));
+
+function readSubs(src, sub, token) {
+  const from = sub.key ? ['-i', plex.PLEX_URL + sub.key] : ['-i', src.url, '-map', `0:${sub.index}`];
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-headers', `X-Plex-Token: ${token}\r\n`, ...from, '-f', 'srt', '-'];
+  return new Promise((resolve, reject) => {
+    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    proc.stdout.on('data', (d) => { out += d; });
+    proc.stderr.on('data', (d) => { err += d; });
+    const timer = setTimeout(() => proc.kill('SIGKILL'), 120000);
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(`subtitles: ${err.trim().split('\n').pop() || code}`));
+      resolve(parseSrt(out));
+    });
+  });
+}
+
+function parseSrt(text) {
+  const t = (h, m, s, ms) => h * 3600 + m * 60 + Number(s) + ms / 1000;
+  const cues = [];
+  for (const block of text.replace(/\r/g, '').split(/\n\n+/)) {
+    const m = /(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)[^\n]*\n([\s\S]*)/.exec(block);
+    if (!m) continue;
+    const words = m[9].replace(/<[^>]+>/g, '').replace(/\{[^}]*\}/g, '').trim();
+    if (words) cues.push({ s: t(+m[1], +m[2], m[3], +m[4]), e: t(+m[5], +m[6], m[7], +m[8]), t: words });
+  }
+  return cues;
+}
 
 // Client reports position so Plex's Continue Watching / watched state stay correct.
 router.post('/progress', express.json({ limit: '4kb' }), wrap(async (req, res) => {
@@ -436,5 +510,5 @@ function killAll() {
 module.exports = {
   router, killAll, nowPlaying, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
   canvasCodecs: () => canvasCodecs,
-  _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse },
+  _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse, parseSrt },
 };

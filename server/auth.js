@@ -279,6 +279,47 @@ router.get('/link/status', async (req, res) => {
   }
 });
 
+// Plex Home profiles ("Who's watching?"): the ones on this account's home. Switching
+// signs this session in as that profile, so Plex shows what it's allowed to see.
+router.get('/profiles', async (req, res) => {
+  const found = sessionFromReq(req);
+  if (!found) return res.status(401).json({ error: 'Not signed in' });
+  try {
+    const r = await plex.homeUsers(found.s.authToken);
+    const users = Array.isArray(r) ? r : r.users || [];
+    res.json(users.map((u) => ({
+      uuid: u.uuid, title: u.title || u.username, thumb: u.thumb || null,
+      pin: !!u.protected, admin: !!u.admin, current: u.id === found.s.userId,
+    })));
+  } catch (e) {
+    // Not on a Plex Home (or plex.tv away): just no profiles to switch to.
+    res.json([]);
+  }
+});
+
+router.post('/profile', express.json({ limit: '1kb' }), async (req, res) => {
+  const found = sessionFromReq(req);
+  if (!found) return res.status(401).json({ error: 'Not signed in' });
+  const { uuid, pin } = req.body || {};
+  if (!/^[\w-]{1,64}$/.test(String(uuid || '')) || (pin != null && !/^\d{4}$/.test(String(pin)))) return res.status(400).json({ error: 'Bad request' });
+  try {
+    const u = await plex.switchHomeUser(found.s.authToken, uuid, pin);
+    const token = u.authToken || u.authenticationToken;
+    if (!token) throw new AccessError("Plex didn't switch profiles. Try again.");
+    const { user, serverToken, isOwner } = await authorize(token);
+    Object.assign(found.s, {
+      userId: user.id, username: user.username || user.title, thumb: user.thumb || null,
+      isOwner, authToken: token, serverToken, checked: Date.now(),
+    });
+    saveSessions();
+    console.log(`[auth] session switched to profile ${found.s.username}`);
+    res.json({ ok: true });
+  } catch (e) {
+    if (e instanceof plex.PlexError && (e.status === 401 || e.status === 403)) return res.status(403).json({ error: 'Wrong PIN' });
+    res.status(e instanceof AccessError ? 403 : 502).json({ error: userMessage(e) });
+  }
+});
+
 router.post('/logout', (req, res) => {
   const found = sessionFromReq(req);
   if (found) {

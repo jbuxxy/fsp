@@ -81,7 +81,9 @@
     bolt: 'M7 2v11h3v9l7-12h-4l4-8z',
     star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
     restart: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
-    chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'
+    chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+    cc: 'M19 4H5c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z',
+    people: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z'
   };
 
   function icon(name) {
@@ -296,6 +298,13 @@
     sheet.appendChild(el('div', { class: 'who' },
       el('div', { class: 'avatar' }, me.thumb ? el('img', { src: me.thumb, alt: '' }) : initial()),
       el('div', null, el('b', { text: me.username }), el('div', { class: 'sub', text: me.isOwner ? 'Server owner' : 'Guest of ' + (me.owner || 'this server') }))));
+    // Plex Home: who's watching (only when this account's home has other profiles).
+    var switchSlot = el('div');
+    sheet.appendChild(switchSlot);
+    api('/auth/profiles').then(function (list) {
+      if (list.length < 2) return;
+      switchSlot.appendChild(el('button', { class: 'btn btn-glass', onclick: function () { profilePicker(sheet, list); } }, icon('people'), 'Switch profile'));
+    }).catch(noop);
     // Owner only (the page itself is locked to the owner too)
     if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car check'));
     if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser check'));
@@ -365,7 +374,8 @@
     var cats = el('div', { class: 'tabs cats' });
     var hubsSlot = el('div'), gridSlot = el('div');
     var allHead = el('div', { class: 'section-title' }, 'Everything');
-    add(v, [cats, hubsSlot, allHead, gridSlot]);
+    var toolsSlot = el('div', { class: 'browse-tools' });
+    add(v, [cats, hubsSlot, allHead, toolsSlot, gridSlot]);
     add(hubsSlot, skeletonRail());
     function chip(label, target) {
       cats.appendChild(el('button', { class: 'chip', onclick: function () { target.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, label));
@@ -375,8 +385,7 @@
       if (!sec) { hubsSlot.innerHTML = ''; gridSlot.appendChild(el('div', { class: 'sub', text: "This library isn't shared with you." })); return; }
       title.textContent = sec.title;
       mark.appendChild(icon(sec.type === 'show' ? 'tv' : 'movie'));
-      store('pd_lib', sec.id);
-      libraryGrid(sec, gridSlot);
+      browseTools(sec, toolsSlot, gridSlot);
       // Plex names a library's rows after it ("Recently Added in TV Shows"): here, it's said.
       var inLib = new RegExp('\\s+in\\s+' + sec.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
       sectionHubs(id).then(function (hubs) {
@@ -391,6 +400,84 @@
     }).catch(function (e) { toast(e.message); });
   }
 
+  // Everything in a library, sorted and filtered: the sort, Unwatched, a genre, and an
+  // A–Z bar (A–Z order only) that jumps to a letter. Kept per library.
+  var SORT_NAMES = [['title', 'A–Z'], ['added', 'Added'], ['released', 'Released'], ['year', 'Year']];
+  function browseTools(sec, tools, grid) {
+    var key = 'pd_view_' + sec.id, o = {};
+    try { o = JSON.parse(store(key) || '{}') || {}; } catch (e) { o = {}; }
+    o.sort = o.sort || 'title';
+    var az = el('div', { class: 'az' });
+    var genre = el('select', { class: 'chip genre', 'aria-label': 'Genre', onchange: function () { o.genre = genre.value || null; apply(); } },
+      el('option', { value: '', text: 'All genres' }));
+    var unwatched = el('button', { class: 'chip' + (o.unwatched ? ' on' : ''), onclick: function () {
+      o.unwatched = !o.unwatched; unwatched.classList.toggle('on', o.unwatched); apply();
+    } }, 'Unwatched');
+    var sorts = el('div', { class: 'seg' }, SORT_NAMES.map(function (c) {
+      return el('button', { class: o.sort === c[0] ? 'on' : '', 'data-s': c[0], onclick: function () {
+        o.sort = c[0];
+        [].forEach.call(sorts.children, function (b) { b.classList.toggle('on', b.dataset.s === o.sort); });
+        apply();
+      } }, c[1]);
+    }));
+    add(tools, [el('div', { class: 'bt-row' }, sorts, unwatched, genre), az]);
+    api('/api/section/' + sec.id + '/genres').then(function (gs) {
+      gs.forEach(function (g) { genre.appendChild(el('option', { value: g.id, text: g.title, selected: g.id === o.genre ? '' : null })); });
+      if (!gs.length) genre.remove();
+    }).catch(function () { genre.remove(); });
+    function apply(startAt) {
+      store(key, JSON.stringify(o));
+      libraryGrid(sec, grid, o, startAt);
+      letters();
+    }
+    function letters() {
+      az.innerHTML = '';
+      if (o.sort !== 'title') return;
+      api('/api/section/' + sec.id + '/letters?x=1' + viewQuery({ unwatched: o.unwatched, genre: o.genre })).then(function (ls) {
+        var at = 0;
+        ls.forEach(function (l) {
+          var from = at;
+          at += l.size;
+          if (!l.size) return;
+          az.appendChild(el('button', { onclick: function () {
+            libraryGrid(sec, grid, o, from);
+            grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } }, l.letter));
+        });
+      }).catch(noop);
+    }
+    libraryGrid(sec, grid, o);
+    letters();
+  }
+
+  // "Who's watching?": the home's profiles; one with a PIN asks for it. Switching signs
+  // this browser in as that profile (what it may see is Plex's to say), then starts over.
+  function profilePicker(sheet, list) {
+    sheet.innerHTML = '';
+    sheet.appendChild(el('div', { class: 'who' }, el('b', { text: "Who's watching?" })));
+    var grid = el('div', { class: 'profiles' });
+    sheet.appendChild(grid);
+    list.forEach(function (u) {
+      grid.appendChild(el('button', { class: 'profile' + (u.current ? ' on' : ''), onclick: function () { if (!u.current) go(u); } },
+        el('div', { class: 'avatar' }, u.thumb ? el('img', { src: u.thumb, alt: '' }) : (u.title || '?').charAt(0).toUpperCase()),
+        el('span', { text: u.title }), u.pin ? el('small', { text: 'PIN' }) : null));
+    });
+    function go(u, pin) {
+      if (u.pin && !pin) return askPin(u);
+      api('/auth/profile', { method: 'POST', body: { uuid: u.uuid, pin: pin || undefined } }).then(function () {
+        location.replace('/');
+      }).catch(function (e) { toast(e.message); if (u.pin) askPin(u); });
+    }
+    function askPin(u) {
+      sheet.innerHTML = '';
+      var input = el('input', { class: 'pin-in', type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 4, autocomplete: 'off', 'aria-label': 'PIN' });
+      input.addEventListener('input', function () { input.value = input.value.replace(/\D/g, '').slice(0, 4); if (input.value.length === 4) go(u, input.value); });
+      add(sheet, [el('div', { class: 'who' }, el('b', { text: u.title + "'s PIN" })), input,
+        el('button', { class: 'btn btn-glass', onclick: function () { profilePicker(sheet, list); } }, icon('back'), 'Back')]);
+      input.focus();
+    }
+  }
+
   // ---------- home ----------
 
   function greeting() {
@@ -403,14 +490,15 @@
     searchInput.value = '';
     v.appendChild(el('h1', { class: 'greet' }, greeting() + ', ', el('span', { text: me.username }), ' 👋'));
     v.appendChild(el('div', { class: 'sub', text: 'What are we watching?' }));
-    var heroSlot = el('div'), railSlot = el('div'), hubsSlot = el('div'), browseSlot = el('div');
-    var tabsSlot = el('div', { class: 'tabs' }), gridSlot = el('div');
-    add(v, [heroSlot, railSlot, hubsSlot, browseSlot, tabsSlot, gridSlot]);
+    var heroSlot = el('div'), railSlot = el('div'), libsSlot = el('div'), hubsSlot = el('div');
+    add(v, [heroSlot, railSlot, libsSlot, hubsSlot]);
 
     heroSlot.appendChild(el('div', { class: 'hero sk', style: 'min-height:300px' }));
+    var homeRows = api('/api/home');
     api('/api/continue').then(function (list) {
       heroSlot.innerHTML = '';
-      if (!list.length) return;
+      // Nothing to pick up: what's new, in turn.
+      if (!list.length) return homeRows.then(function (r) { featured(heroSlot, r.hubs); }).catch(noop);
       heroSlot.appendChild(hero(list[0]));
       if (list.length > 1) {
         railSlot.appendChild(el('div', { class: 'section-title' }, 'Continue watching'));
@@ -420,26 +508,58 @@
 
     // Plex's own home rows: Recently Added, Recently Released, seasonal picks, collections…
     add(hubsSlot, skeletonRail());
-    api('/api/home').then(function (r) {
+    homeRows.then(function (r) {
       hubsSlot.innerHTML = '';
       r.hubs.forEach(function (h) { add(hubsSlot, hubRail(h)); });
     }).catch(function () { hubsSlot.innerHTML = ''; });
 
+    // The libraries, as cards (each its own page; the drawer has them too).
     allSections().then(function (secs) {
-      if (!secs.length) { gridSlot.appendChild(el('div', { class: 'sub', style: 'margin-top:30px', text: 'No movie or TV libraries are shared with you yet.' })); return; }
-      browseSlot.appendChild(el('div', { class: 'section-title' }, 'Browse'));
-      var cur = secs.filter(function (s) { return s.id === store('pd_lib'); })[0] || secs[0];
-      function pick(sec) {
-        cur = sec;
-        store('pd_lib', sec.id);
-        [].forEach.call(tabsSlot.children, function (b) { b.classList.toggle('on', b.dataset.id === sec.id); });
-        libraryGrid(sec, gridSlot);
-      }
-      secs.forEach(function (s) {
-        tabsSlot.appendChild(el('button', { class: 'tab', 'data-id': s.id, onclick: function () { pick(s); } }, icon(s.type === 'show' ? 'tv' : 'movie'), s.title));
-      });
-      pick(cur);
+      if (!secs.length) { libsSlot.appendChild(el('div', { class: 'sub', style: 'margin-top:30px', text: 'No movie or TV libraries are shared with you yet.' })); return; }
+      add(libsSlot, [el('div', { class: 'section-title' }, 'Your libraries'), el('div', { class: 'rail libs' }, secs.map(function (s) {
+        var show = s.type === 'show';
+        return el('a', { class: 'lib-card', href: '#/lib/' + s.id },
+          el('span', { class: 'lib-mark' }, icon(show ? 'tv' : 'movie')),
+          el('b', { text: s.title }),
+          el('span', { class: 's', text: s.size != null ? s.size + (show ? (s.size === 1 ? ' show' : ' shows') : (s.size === 1 ? ' title' : ' titles')) : '' }));
+      }))]);
     }).catch(function (e) { toast(e.message); });
+  }
+
+  // The banner when there's nothing to pick up: titles with a backdrop from the first
+  // rows (Recently Added…), a new one every 8 s while the home page shows.
+  function featured(slot, hubs) {
+    var seen = {}, list = [];
+    (hubs || []).forEach(function (h) {
+      h.items.forEach(function (m) {
+        var id = m.type === 'episode' ? m.grandparentId || m.id : m.id;
+        if (m.art && !seen[id] && list.length < 6) { seen[id] = true; list.push(m); }
+      });
+    });
+    if (!list.length) return;
+    var i = 0, cur = null;
+    function showNext() {
+      var m = list[i++ % list.length], isEp = m.type === 'episode';
+      var bg = thumb(m.art, 1600, 900);
+      var card = el('div', { class: 'hero featured' },
+        el('div', { class: 'hero-bg', style: bg ? 'background-image:url("' + bg + '")' : '' }),
+        el('div', { class: 'hero-body' },
+          el('div', { class: 'eyebrow' }, icon('star'), 'New for you'),
+          el('h2', { text: isEp ? m.grandparentTitle : m.title }),
+          el('div', { class: 'meta', text: isEp ? epCode(m) + ' — ' + m.title : m.year || '' }),
+          el('div', { class: 'row-btns' },
+            m.type === 'movie' || isEp ? el('a', { class: 'btn btn-gold btn-xl', href: '#/play/' + m.id + '?t=0' }, icon('play'), 'Play') : null,
+            el('a', { class: 'btn btn-glass btn-xl', href: '#/item/' + (isEp ? m.grandparentId || m.id : m.id) }, 'Details')),
+          list.length > 1 ? el('div', { class: 'dots' }, list.map(function (x, j) { return el('i', { class: j === (i - 1) % list.length ? 'on' : '' }); })) : null));
+      if (cur) cur.replaceWith(card); else slot.appendChild(card);
+      cur = card;
+    }
+    showNext();
+    if (list.length < 2) return;
+    var timer = setInterval(function () {
+      if (!document.body.contains(slot)) return clearInterval(timer); // left the home page
+      if (!P && document.visibilityState === 'visible') showNext();
+    }, 8000);
   }
 
   function hubRail(h) {
@@ -513,11 +633,12 @@
 
   // A grid that pages itself in as you scroll. fetchPage(start) → Promise<{items, more}>
   var gridObserver = null;
-  function pagedGrid(slot, fetchPage) {
+  // startAt: begin that far into the listing (the A–Z bar's jump).
+  function pagedGrid(slot, fetchPage, startAt) {
     if (gridObserver) gridObserver.disconnect();
     slot.innerHTML = '';
     slot.appendChild(skeletonGrid(12));
-    var start = 0, more = true, loading = false;
+    var start = startAt || 0, more = true, loading = false, first = true, shown = 0;
     var grid = el('div', { class: 'grid' });
     var moreBtn = el('button', { class: 'btn btn-glass btn-xl', onclick: load }, 'Show more');
     var moreRow = el('div', { class: 'more hidden' }, moreBtn);
@@ -530,12 +651,13 @@
       moreBtn.textContent = 'Loading…';
       fetchPage(start).then(function (r) {
         if (slot.pagedToken !== token) return; // user switched libraries meanwhile
-        if (start === 0) { slot.innerHTML = ''; slot.appendChild(grid); slot.appendChild(moreRow); }
+        if (first) { first = false; slot.innerHTML = ''; slot.appendChild(grid); slot.appendChild(moreRow); }
         r.items.forEach(function (m, i) { var p = poster(m); p.style.animationDelay = Math.min(i, 20) * 25 + 'ms'; grid.appendChild(p); });
         start += r.items.length;
+        shown += r.items.length;
         more = r.more && r.items.length > 0;
         moreRow.classList.toggle('hidden', !more);
-        if (!start) slot.appendChild(el('div', { class: 'sub', text: 'Nothing here yet.' }));
+        if (!shown) slot.appendChild(el('div', { class: 'sub', text: 'Nothing here yet.' }));
       }).catch(function (e) { toast(e.message); }).then(function () {
         loading = false;
         moreBtn.textContent = 'Show more';
@@ -548,12 +670,17 @@
     }
   }
 
-  function libraryGrid(sec, slot) {
+  // o: { sort, unwatched, genre } (see the server's SORTS); startAt: where to begin.
+  function libraryGrid(sec, slot, o, startAt) {
+    var qs = viewQuery(o || {});
     pagedGrid(slot, function (start) {
-      return api('/api/section/' + sec.id + '?size=60&start=' + start).then(function (r) {
+      return api('/api/section/' + sec.id + '?size=60&start=' + start + qs).then(function (r) {
         return { items: r.items, more: start + r.items.length < r.total };
       });
-    });
+    }, startAt);
+  }
+  function viewQuery(o) {
+    return (o.sort ? '&sort=' + o.sort : '') + (o.unwatched ? '&unwatched=1' : '') + (o.genre ? '&genre=' + o.genre : '');
   }
 
   function viewHub(key, title) {
@@ -714,7 +841,9 @@
       codec: 'h264', backend: null, offset: t || 0, frames: 0, vOff: null,
       playing: false, ended: false, info: null, lastFrame: 0, reported: 0,
       jsm: null, canvas: null, ui: {}, native: NATIVE,
-      boost: store('pd_boost') !== '0' // the car's sound: dialogue boosted (the server's AUDIO_BOOST)
+      // The car's sound (the server's SOUND): 0 the film's mix, 1 dialogue boosted, 2 night.
+      sound: store('pd_sound') ? Number(store('pd_sound')) : store('pd_boost') === '0' ? 0 : 1,
+      audio: null, subs: null, sub: null // a sound track picked here; subtitles: cues, track
     };
     buildPlayer(p);
     api('/api/play/' + id + '?q=' + p.q).then(function (info) {
@@ -725,6 +854,8 @@
       p.ui.sub.textContent = isEp ? epCode(info) + ' — ' + info.title : (info.year || '');
       p.ui.dur.textContent = clock(info.duration / 1000);
       if (info.busy && !p.native) return message(p, 'Too many people are watching right now', 'Try again', function () { start(p, p.offset); });
+      var plexSub = (info.subs || []).filter(function (x) { return x.selected; })[0];
+      if (plexSub && store('pd_subs') !== '0') setSub(p, plexSub.id);
       var art = thumb(info.art || info.thumb, 1280, 720);
       if (art) p.ui.still.style.backgroundImage = 'url("' + art + '")';
       if (p.native) return start(p, p.offset);
@@ -763,13 +894,14 @@
         c[1], c[2] && el('small', { text: c[2] }));
     }));
     u.seg = qs;
-    // On by default; off: the film's own mix. Kept for this car.
-    u.boost = p.native ? null : el('div', { class: 'seg' }, el('button', { class: p.boost ? 'on' : '', onclick: function () {
-      p.boost = !p.boost;
-      store('pd_boost', p.boost ? '1' : '0');
-      u.boost.firstChild.classList.toggle('on', p.boost);
-      if (p.playing) start(p, position(p));
-    } }, 'Boost dialogue'));
+    // Sound & subtitles: a panel over the picture (built when opened, from the title's tracks).
+    u.tracks = el('button', { class: 'icon-btn tracks-btn', 'aria-label': 'Sound and subtitles', onclick: function (e) { e.stopPropagation(); toggleTracks(p); } }, icon('cc'));
+    u.subEl = el('div', { class: 'p-subs' });
+    u.skipIntro = el('button', { class: 'btn btn-glass skip-intro hidden', onclick: function (e) {
+      e.stopPropagation();
+      var intro = marker(p, 'intro');
+      if (intro) seek(p, intro.end / 1000);
+    } }, icon('fwd'), 'Skip intro');
     var volIn = el('input', { type: 'range', min: 0, max: 100, value: Math.round(vol * 100), 'aria-label': 'Volume' });
     volIn.addEventListener('input', function () {
       vol = volIn.value / 100; store('pd_vol', vol);
@@ -791,13 +923,14 @@
         u.scrub,
         el('div', { class: 'p-row' },
           qs,
-          u.boost,
+          u.tracks,
           IS_TOUCH ? null : el('div', { class: 'vol' }, icon('vol'), volIn), // iOS ignores audio.volume
           el('div', { class: 'grow' }))));
     // A tap anywhere but a control shows or hides the controls. The tap that just showed
     // them (on press, below) doesn't hide them again on its click.
     u.ui.addEventListener('click', function (e) {
       if (Date.now() - (p.uiShownAt || 0) < 600) return;
+      if (p.ui.panel && !e.target.closest('button')) return toggleTracks(p); // a tap outside the panel closes it
       if (!e.target.closest('button, a, input, .scrub, .seg, .vol')) toggleUI(p);
     });
 
@@ -811,7 +944,7 @@
         if (P === p && !p.hls && u.video.getAttribute('src')) message(p, "Couldn't play this", 'Try again', function () { nStart(p, position(p)); });
       });
     }
-    u.stage = el('div', { id: 'stage' }, u.still, u.video || null, u.buffer, u.ui);
+    u.stage = el('div', { id: 'stage' }, u.still, u.video || null, u.buffer, u.ui, u.subEl, u.skipIntro);
     u.root = el('div', { id: 'player' }, u.stage);
     document.body.appendChild(u.root);
     document.body.style.overflow = 'hidden';
@@ -832,7 +965,7 @@
   function showUI(p) {
     p.ui.ui.classList.remove('off');
     clearTimeout(p.uiTimer);
-    if (p.playing) p.uiTimer = setTimeout(function () { if (p.playing && !p.dragging) p.ui.ui.classList.add('off'); }, 4500);
+    if (p.playing) p.uiTimer = setTimeout(function () { if (p.playing && !p.dragging && !p.ui.panel) p.ui.ui.classList.add('off'); }, 4500);
   }
   function toggleUI(p) {
     if (p.ui.ui.classList.contains('off')) showUI(p);
@@ -889,7 +1022,7 @@
   function reading(p) {
     var j = p.jsm, out = j && j.audioOut, v = j && j.video;
     return {
-      title: p.info && p.info.title, q: p.q, codec: p.codec, backend: p.backend, tier: H264.carTier(), target: p.bufferS, boost: p.boost,
+      title: p.info && p.info.title, q: p.q, codec: p.codec, backend: p.backend, tier: H264.carTier(), target: p.bufferS, sound: p.sound,
       pos: Math.round(position(p)), have: j ? +H264.buffered(j).toFixed(1) : null, sound: j && j.steady ? +j.steady.ahead().toFixed(1) : out ? +out.enqueuedTime.toFixed(1) : null,
       state: j && j.steady ? j.steady.state : null, rebuffers: (p.rebuffers || []).length, wake: wakeState, restarts: (v && v.restarts) || 0,
       fps: parseInt(p.ui.fps.textContent, 10) || 0, gaps: (out && out.gaps) || 0, waiting: v && v.queue ? v.queue.length : null,
@@ -911,7 +1044,7 @@
     if (testRun && Date.now() - (p.testSent || 0) >= 10000) { p.testSent = Date.now(); var r = reading(p); r.ev = 'sample'; testSend(r); }
     var j = p.jsm, out = j && j.audioOut, v = j && j.video;
     p.statsText.textContent = [
-      p.q + 'p ' + p.codec + (p.codec === 'h264' ? '/' + p.backend : '') + '  tier ' + H264.carTier() + '  buffer target ' + p.bufferS + ' s' + (p.boost ? '  boost' : ''),
+      p.q + 'p ' + p.codec + (p.codec === 'h264' ? '/' + p.backend : '') + '  tier ' + H264.carTier() + '  buffer target ' + p.bufferS + ' s' + '  sound ' + ['film', 'boost', 'night'][p.sound],
       'in hand ' + (j ? H264.buffered(j).toFixed(1) : '-') + ' s   sound decoded ' + (out ? out.enqueuedTime.toFixed(1) : '-') + ' s',
       (p.ui.fps.textContent || '-') + '   sound gaps ' + ((out && out.gaps) || 0) + '   pictures waiting ' + (v && v.queue ? v.queue.length : '-'),
       'decode ' + (v && v.decodeTime != null ? Math.round(v.decodeTime * 1000) + ' ms' : '-') + (j && j.clockStalled ? '   clock stalled' : ''),
@@ -986,7 +1119,7 @@
     // Seconds of video FSP sends ahead: a car on patchy mobile data rides out a dead zone
     // that long. Less on older cars, which have less memory to spare.
     var buffer = p.bufferS = H264.carTier() === 'new' ? 60 : 20;
-    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer + '&boost=' + (p.boost ? 1 : 0); };
+    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer + '&sound=' + p.sound + (p.audio != null ? '&audio=' + p.audio : ''); };
     var url = at(v);
     p.fpsCount = 0; p.fpsAt = Date.now();
     p.noteStart = 0;
@@ -1066,7 +1199,9 @@
       p.fpsCount = 0; p.fpsAt = Date.now();
     }
     keepAwake(!p.native && p.playing && !p.ended);
+    paintSub(p, pos);
     if (!p.playing || p.ended) return;
+    markerTick(p, pos, durS);
     if (p.native) {
       if (p.info.next && durS && durS - pos < 25 && !p.upShown) showUpNext(p, false);
       if (Date.now() - p.reported > 10000) report(p, 'playing');
@@ -1126,6 +1261,80 @@
     if (p.info.next && durS && durS - pos < 25 && !p.upShown) showUpNext(p, false);
     if (durS && pos >= durS - 0.6) return ended(p);
     if (Date.now() - p.reported > 10000) report(p, 'playing');
+  }
+
+  // ---------- sound & subtitles ----------
+
+  // The panel: the car's sound (film / boost / night), the title's sound tracks, and its
+  // subtitles. Sound and track changes restart the stream where it is; subtitles don't.
+  function toggleTracks(p) {
+    var u = p.ui;
+    if (u.panel) { u.panel.remove(); u.panel = null; return; }
+    if (!p.info) return;
+    showUI(p);
+    clearTimeout(p.uiTimer); // open: the controls stay
+    function section(title, rows) { return rows ? el('div', { class: 'tp-sec' }, el('div', { class: 'd-label', text: title }), rows) : null; }
+    function choice(label, on, fn) {
+      // Picked: drawn again (closed and opened) to move the tick.
+      return el('button', { class: 'tp-row' + (on ? ' on' : ''), onclick: function (e) { e.stopPropagation(); fn(); toggleTracks(p); toggleTracks(p); } },
+        el('span', { text: label }), on ? icon('check') : null);
+    }
+    var sound = p.native ? null : el('div', { class: 'seg tp-seg' }, [['Film', 0], ['Boost', 1], ['Night', 2]].map(function (c) {
+      return el('button', { class: p.sound === c[1] ? 'on' : '', onclick: function (e) {
+        e.stopPropagation();
+        p.sound = c[1]; store('pd_sound', String(c[1]));
+        [].forEach.call(this.parentNode.children, function (b) { b.classList.remove('on'); });
+        this.classList.add('on');
+        if (p.playing) start(p, position(p));
+      } }, c[0]);
+    }));
+    var audios = p.info.audios || [];
+    var cur = p.audio != null ? p.audio : (audios.filter(function (a) { return a.selected; })[0] || {}).id;
+    var tracks = !p.native && audios.length > 1 ? el('div', null, audios.map(function (a) {
+      return choice(a.title, a.id === cur, function () { p.audio = a.id; if (p.playing) start(p, position(p)); });
+    })) : null;
+    var subs = (p.info.subs || []).length ? el('div', null, [choice('Off', !p.sub, function () { setSub(p, null); })].concat(p.info.subs.map(function (x) {
+      return choice(x.title, p.sub === x.id, function () { setSub(p, x.id); });
+    }))) : null;
+    u.panel = el('div', { class: 'p-panel', onclick: function (e) { e.stopPropagation(); } },
+      el('div', { class: 'tp-head' }, el('b', { text: 'Sound & subtitles' }),
+        el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: function (e) { e.stopPropagation(); toggleTracks(p); } }, icon('close'))),
+      section('Sound', sound && el('div', null, sound, el('div', { class: 'tp-note', text: ['The film\'s own mix', 'Dialogue lifted, quiet parts louder', 'Even quieter loud parts, for quiet passengers'][p.sound] }))),
+      section('Sound track', tracks),
+      section('Subtitles', subs || el('div', { class: 'tp-note', text: 'No text subtitles for this title.' })));
+    u.stage.appendChild(u.panel);
+  }
+
+  // Subtitles: the track's cues, fetched once per title and track, drawn over the picture.
+  function setSub(p, id) {
+    p.sub = id; p.subs = null; p.ui.subEl.textContent = '';
+    store('pd_subs', id ? '1' : '0');
+    if (!id) return;
+    api('/api/subs/' + p.id + '?stream=' + id).then(function (cues) {
+      if (P === p && p.sub === id) { p.subs = cues; p.subAt = 0; }
+    }).catch(function () { if (P === p && p.sub === id) toast("Couldn't load those subtitles"); });
+  }
+  function paintSub(p, pos) {
+    var c = p.subs, el2 = p.ui.subEl;
+    if (!c || !c.length) return;
+    // From the last cue shown: forwards as it plays, back to the start after a seek back.
+    var i = p.subAt || 0;
+    if (c[i] && c[i].s > pos) i = 0;
+    while (i < c.length - 1 && c[i].e < pos) i++;
+    p.subAt = i;
+    var text = c[i] && c[i].s <= pos && pos <= c[i].e ? c[i].t : '';
+    if (el2.dataset.t !== text) { el2.dataset.t = text; el2.textContent = text; }
+  }
+
+  // Intro and credits, where Plex marked them: "Skip intro" while it plays, and Up Next
+  // (with its countdown) when the credits start instead of in the last 25 seconds.
+  function marker(p, type) { return (p.info.markers || []).filter(function (m) { return m.type === type; })[0]; }
+  function markerTick(p, pos, durS) {
+    var intro = marker(p, 'intro');
+    var inIntro = !!intro && pos * 1000 >= intro.start && pos * 1000 < intro.end - 1500;
+    p.ui.skipIntro.classList.toggle('hidden', !inIntro);
+    var credits = marker(p, 'credits');
+    if (credits && p.info.next && !p.upShown && !p.cancelNext && pos * 1000 >= credits.start && durS - pos > 10) showUpNext(p, true);
   }
 
   // The screen kept on while the canvas plays: a playing <video> keeps it on by itself,
@@ -1228,12 +1437,23 @@
       var f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
       return { f: f, sec: f * (p.info ? p.info.duration / 1000 : 0) };
     }
+    // Plex's scrub pictures, when it made them: one each 5 s, the newest asked for once
+    // the last has loaded (dragging asks for dozens otherwise).
+    var img = el('img', { alt: '' }), label = el('span'), want = null, loading = false;
+    img.onload = img.onerror = function () { loading = false; if (want && img.dataset.src !== want) load(want); };
+    function load(src) { loading = true; img.dataset.src = src; img.src = src; }
     function show(v) {
       p.ui.fill.style.width = v.f * 100 + '%';
       p.ui.knob.style.left = v.f * 100 + '%';
       p.ui.tip.style.left = v.f * 100 + '%';
-      p.ui.tip.textContent = clock(v.sec);
       p.ui.cur.textContent = clock(v.sec);
+      label.textContent = clock(v.sec);
+      if (!p.ui.tip.firstChild) add(p.ui.tip, [p.info && p.info.preview ? img : null, label]);
+      if (p.info && p.info.preview) {
+        p.ui.tip.classList.add('pic');
+        want = thumb(p.info.preview + Math.floor(v.sec / 5) * 5000, 320, 180);
+        if (!loading && img.dataset.src !== want) load(want);
+      }
     }
     s.addEventListener('pointerdown', function (e) {
       if (!p.info) return;

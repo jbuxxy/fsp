@@ -58,6 +58,11 @@ const createPin = (strong) => tv(`/api/v2/pins?strong=${strong ? 'true' : 'false
 const checkPin = (id) => tv(`/api/v2/pins/${encodeURIComponent(id)}`);
 const getUser = (token) => tv('/api/v2/user', { token });
 const getResources = (token) => tv('/api/v2/resources?includeHttps=1&includeRelay=0&includeIPv6=0', { token });
+// Plex Home: the profiles on this account's home, and switching to one (a PIN when it has
+// one), which gives that profile's own token.
+const homeUsers = (token) => tv('/api/v2/home/users', { token });
+const switchHomeUser = (token, uuid, pin) =>
+  tv(`/api/v2/home/users/${encodeURIComponent(uuid)}/switch?${new URLSearchParams(pin ? { pin } : {})}`, { method: 'POST', token });
 
 function authUrl(code, forwardUrl) {
   const qs = new URLSearchParams({
@@ -85,6 +90,6 @@ async function serverIdentity() {
 
 module.exports = {
   PLEX_URL, PRODUCT, PlexError, headers, cleanDevice,
-  createPin, checkPin, getUser, getResources, authUrl,
+  createPin, checkPin, getUser, getResources, homeUsers, switchHomeUser, authUrl,
   pms, serverIdentity,
 };

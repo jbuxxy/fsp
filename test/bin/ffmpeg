@@ -15,6 +15,11 @@ if (fail.some((f) => args.some((a) => a.includes(f)))) {
   process.exit(1);
 }
 if (args.includes('null')) process.exit(0);
+// Subtitles read out to SRT: two cues, one with markup to strip.
+if (args.includes('srt')) {
+  process.stdout.write('1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hello</i>\r\n\r\n2\r\n00:01:00,000 --> 00:01:03,000\r\n{\\an8}Two\r\nlines\r\n\r\n');
+  process.exit(0);
+}
 
 process.stdout.on('error', () => process.exit(1)); // the reader went away (an error, as for ffmpeg)
 let n = 0;

@@ -53,7 +53,7 @@ function detail(m) {
 const items = (mc) => (mc && mc.MediaContainer && mc.MediaContainer.Metadata) || [];
 
 async function getItem(token, id) {
-  const m = items(await plex.pms(`/library/metadata/${id}`, token))[0];
+  const m = items(await plex.pms(`/library/metadata/${id}?includeMarkers=1`, token))[0]; // markers: intro, credits
   if (!m) throw new plex.PlexError(404, 'Not found');
   return m;
 }
@@ -146,7 +146,8 @@ async function visibleSections(token) {
     }
     return true;
   };
-  return all.filter((s, i) => (!content[i] || content[i].size > 0) && !isCopy(i));
+  return all.map((s, i) => ({ ...s, size: content[i] ? content[i].size : null }))
+    .filter((s, i) => (!content[i] || content[i].size > 0) && !isCopy(i));
 }
 
 // For the canvas player: the same title from another library, when this one is above
@@ -221,18 +222,46 @@ router.get('/hub', wrap(async (req, res) => {
   res.json({ start, items: list, more: total != null ? start + items(mc).length < total : items(mc).length >= size });
 }));
 
+// A library's listing, paged: sort (one of SORTS), and optionally only unwatched titles or
+// one genre (by Plex's id for it, from /section/:id/genres).
+const SORTS = { title: 'titleSort', added: 'addedAt:desc', released: 'originallyAvailableAt:desc', year: 'year:desc', rating: 'audienceRating:desc' };
+function listFilters(q) {
+  const f = {};
+  if (q.unwatched === '1') f.unwatched = 1;
+  if (isKey(q.genre)) f.genre = q.genre;
+  return f;
+}
 router.get('/section/:id', wrap(async (req, res) => {
   if (!isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
   const start = Math.max(0, parseInt(req.query.start, 10) || 0);
   const size = Math.min(120, Math.max(1, parseInt(req.query.size, 10) || 60));
   const qs = new URLSearchParams({
-    sort: 'titleSort',
+    sort: SORTS[req.query.sort] || SORTS.title,
+    ...listFilters(req.query),
     'X-Plex-Container-Start': start,
     'X-Plex-Container-Size': size,
   });
   const mc = await plex.pms(`/library/sections/${req.params.id}/all?${qs}`, req.session.serverToken);
   const c = mc.MediaContainer || {};
   res.json({ total: c.totalSize != null ? c.totalSize : c.size || 0, start, items: items(mc).map(slim) });
+}));
+
+// The genres in a library, for its filter.
+router.get('/section/:id/genres', wrap(async (req, res) => {
+  if (!isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
+  const mc = await plex.pms(`/library/sections/${req.params.id}/genre`, req.session.serverToken);
+  const dirs = (mc.MediaContainer && mc.MediaContainer.Directory) || [];
+  res.json(dirs.filter((d) => isKey(d.key)).map((d) => ({ id: String(d.key), title: d.title })));
+}));
+
+// How many titles start with each letter (A–Z order, with the same filters), so the
+// A–Z bar can jump straight to a letter's place in the listing.
+router.get('/section/:id/letters', wrap(async (req, res) => {
+  if (!isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
+  const qs = new URLSearchParams(listFilters(req.query));
+  const mc = await plex.pms(`/library/sections/${req.params.id}/firstCharacter?${qs}`, req.session.serverToken);
+  const dirs = (mc.MediaContainer && mc.MediaContainer.Directory) || [];
+  res.json(dirs.map((d) => ({ letter: String(d.title || d.key || '').slice(0, 1), size: d.size || 0 })));
 }));
 
 router.get('/item/:id', wrap(async (req, res) => {

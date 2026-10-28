@@ -229,7 +229,7 @@ test("the player's stream: the picture and its sound in one stream, from a 4K ti
   assert.equal(run[run.indexOf('-i') + 1], `${plex.url}/library/parts/1080/file.mkv`);
 
   // Boost off, for this car: the film's own mix.
-  const plain = await fetch(url + '&boost=0', { headers: { cookie: srv.cookie.owner } });
+  const plain = await fetch(url + '&sound=0', { headers: { cookie: srv.cookie.owner } });
   await readFor(plain, { bytes: 3000, ms: 4000 });
   assert.ok(!streams(srv).at(-1).includes('-af'));
 
@@ -292,6 +292,75 @@ test("a library's own rows: only for libraries shown, See all only through listi
   assert.ok(rows[0].items.length);
   assert.equal((await hubs(2)).status, 404, 'not the 4K copy');
   assert.equal((await hubs('x')).status, 400);
+});
+
+test("the player's title info: sound tracks, text subtitles, intro and credits, scrub pictures", async (t) => {
+  const { srv } = await setup(t);
+  const info = await json(get(srv, '/api/play/41?q=720', { cookie: srv.cookie.owner }));
+  assert.deepEqual(info.audios.map((a) => [a.id, a.selected]), [[1, true], [3, false]]);
+  assert.deepEqual(info.subs.map((x) => x.title), ['English', 'Spanish (SRT External)'], 'not the picture-based PGS');
+  assert.deepEqual(info.markers, [{ type: 'intro', start: 0, end: 30000 }, { type: 'credits', start: 400000, end: 420000 }]);
+  assert.equal(info.preview, '/library/parts/1080/indexes/sd/');
+});
+
+test('subtitles: read out once to cues, markup gone; from the file, or its own file next to it', async (t) => {
+  const { srv } = await setup(t);
+  const subs = (id, stream) => get(srv, `/api/subs/${id}?stream=${stream}`, { cookie: srv.cookie.owner });
+  const cues = await json(subs(41, 501));
+  assert.deepEqual(cues, [{ s: 1, e: 2.5, t: 'Hello' }, { s: 60, e: 63, t: 'Two\nlines' }]);
+  await json(subs(41, 501));
+  const reads = () => srv.ffmpeg().filter((a) => a.includes('srt'));
+  assert.equal(reads().length, 1, 'kept');
+  assert.ok(reads()[0].includes('0:2'), 'the embedded track by its index');
+  await json(subs(41, 503));
+  assert.match(reads()[1][reads()[1].indexOf('-i') + 1], /\/library\/streams\/503$/);
+  assert.equal((await subs(41, 502)).status, 404, 'a picture-based track: not here');
+  assert.equal((await subs(41, 'x')).status, 400);
+});
+
+test('the sound: boost by default, night, the film\'s mix; a sound track picked by hand', async (t) => {
+  const { srv } = await setup(t);
+  const run = async (q) => {
+    const r = await fetch(`${srv.base}/api/video?id=10&q=480&codec=h264&offset=0${q}`, { headers: { cookie: srv.cookie.owner } });
+    await readFor(r, { bytes: 3000, ms: 4000 });
+    return streams(srv).at(-1);
+  };
+  const af = (a) => (a.includes('-af') ? a[a.indexOf('-af') + 1] : null);
+  assert.match(af(await run('')), /makeup=4/);
+  assert.match(af(await run('&sound=2')), /makeup=6/);
+  assert.equal(af(await run('&sound=0')), null);
+  const maps = (a) => a.filter((x, i) => a[i - 1] === '-map');
+  assert.deepEqual(maps(await run('&audio=3')), ['0:V:0', '0:3']);
+  assert.deepEqual(maps(await run('&audio=9')), ['0:V:0', '0:1'], 'not a track this title has');
+});
+
+test('a library page: sorted, filtered, its genres and where each letter starts', async (t) => {
+  const { plex, srv } = await setup(t);
+  const owner = { cookie: srv.cookie.owner };
+  await json(get(srv, '/api/section/1?sort=added&unwatched=1&genre=7', owner));
+  const q = new URLSearchParams(plex.queries['/library/sections/1/all']);
+  assert.deepEqual([q.get('sort'), q.get('unwatched'), q.get('genre')], ['addedAt:desc', '1', '7']);
+  await json(get(srv, '/api/section/1?sort=evil&genre=x', owner));
+  const q2 = new URLSearchParams(plex.queries['/library/sections/1/all']);
+  assert.deepEqual([q2.get('sort'), q2.get('genre')], ['titleSort', null], 'only known sorts and genre ids');
+  assert.deepEqual(await json(get(srv, '/api/section/1/genres', owner)), [{ id: '7', title: 'Comedy' }]);
+  assert.deepEqual(await json(get(srv, '/api/section/1/letters', owner)), [{ letter: 'A', size: 1 }, { letter: 'B', size: 1 }]);
+  const secs = await json(get(srv, '/api/sections', owner));
+  assert.deepEqual(secs.map((x) => x.size), [2, 1], 'how many titles each has');
+});
+
+test('Plex Home profiles: listed, a PIN to switch, then this session is that profile', async (t) => {
+  const { srv } = await setup(t);
+  const owner = { cookie: srv.cookie.owner };
+  const list = await json(get(srv, '/auth/profiles', owner));
+  assert.deepEqual(list.map((u) => [u.title, u.pin, u.current]), [['owner', false, true], ['kid', true, false]]);
+  assert.deepEqual(await json(get(srv, '/auth/profiles', { cookie: srv.cookie.friend })), [], 'not on a home: none');
+  const to = (body) => fetch(`${srv.base}/auth/profile`, { method: 'POST', headers: { ...owner, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await to({ uuid: 'u4', pin: '0000' })).status, 403);
+  assert.equal((await to({ uuid: 'u4', pin: 'abcd' })).status, 400);
+  assert.equal((await to({ uuid: 'u4', pin: '1234' })).status, 200);
+  const me = await json(get(srv, '/api/me', owner));
+  assert.deepEqual([me.username, me.isOwner], ['kid', false]);
 });
 
 test('car tickets: Frunk gets one over the LAN, the car streams straight from FSP with it, once', async (t) => {

@@ -43,7 +43,7 @@ test('ffmpeg arguments for each codec and decoder', () => {
   assert.equal(at(hw, '-c:a'), 'mp2', 'the sound in the same stream');
   assert.match(at(hw, '-af'), /^aresample=ochl=stereo:clev=1.*alimiter/, 'dialogue boosted by default');
   assert.equal(at(hw, '-b:a'), '192k');
-  assert.ok(!videoArgs(src, 'tok', 0, 480, true, true, 'h264', 0, false).includes('-af'), 'the film\'s own mix');
+  assert.ok(!videoArgs(src, 'tok', 0, 480, true, true, 'h264', 0, 0).includes('-af'), 'the film\'s own mix');
   assert.equal(at(hw, '-ss'), '12.500');
   assert.ok(hw.includes('X-Plex-Token: tok\r\n'), 'the token in a header, not the URL');
 
