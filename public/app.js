@@ -81,10 +81,7 @@
     bolt: 'M7 2v11h3v9l7-12h-4l4-8z',
     star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
     restart: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
-    menu: 'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z',
-    home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
-    chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
-    grid: 'M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z'
+    chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z'
   };
 
   function icon(name) {
@@ -267,11 +264,12 @@
       me.thumb ? el('img', { src: me.thumb, alt: '', onerror: function () { this.replaceWith(document.createTextNode(initial())); } }) : initial());
 
     app.appendChild(el('header', { class: 'top' },
-      el('button', { class: 'icon-btn menu-btn', 'aria-label': 'Libraries', onclick: openDrawer }, icon('menu')),
       el('div', { class: 'logo', role: 'link', 'aria-label': 'Home', onclick: goHome },
         logoMark(), wordmark()),
       el('label', { class: 'search' }, icon('search'), searchInput),
-      av));
+      av,
+      // The libraries: a tab on the left edge, under the bar, so it stays put as the page scrolls
+      el('button', { class: 'drawer-thumb', 'aria-label': 'Libraries', onclick: openDrawer }, icon('chev'))));
     viewEl = el('main', { id: 'view' });
     app.appendChild(viewEl);
   }
@@ -310,9 +308,9 @@
 
   // ---------- libraries drawer ----------
 
-  // From the left: Home, then every library with its own rows (Recently Added, Recently
-  // Released…) under it. The library you're in is open; tap another to open its rows.
-  var libHubs = {}; // section id -> Promise of its rows, for the drawer and the library page
+  // From the left: the libraries, nothing else. One opens its own page; home is the
+  // logo, or that page's back arrow.
+  var libHubs = {}; // section id -> Promise of its rows (Recently Added, Recently Released…)
   function sectionHubs(id) {
     if (!libHubs[id]) {
       libHubs[id] = api('/api/section/' + id + '/hubs').then(function (r) { return r.hubs; });
@@ -325,7 +323,7 @@
   function openDrawer() {
     var here = location.hash || '#/';
     var scrim = el('div', { class: 'scrim drawer-scrim', onclick: function (e) { if (e.target === scrim) close(); } });
-    var list = el('nav', { class: 'drawer-list' });
+    var list = el('nav', { class: 'drawer-list' }, el('div', { class: 'd-label', text: 'Libraries' }));
     var drawer = el('aside', { class: 'drawer', role: 'dialog', 'aria-label': 'Libraries' },
       el('div', { class: 'drawer-head' },
         el('div', { class: 'logo' }, logoMark(), wordmark()),
@@ -338,40 +336,14 @@
     }
     function onKey(e) { if (e.key === 'Escape') close(); }
     document.addEventListener('keydown', onKey);
-    // A link to where you already are doesn't change the hash: close by hand.
-    function link(href, iconName, label, cls) {
-      return el('a', { class: 'd-link' + (cls ? ' ' + cls : '') + (href === here ? ' on' : ''), href: href, onclick: close },
-        iconName ? icon(iconName) : null, el('span', { text: label }));
-    }
-    list.appendChild(link('#/', 'home', 'Home'));
-    list.appendChild(el('div', { class: 'd-label', text: 'Libraries' }));
-    var inLib = (/^#\/lib\/(\d+)/.exec(here) || [])[1];
     allSections().then(function (secs) {
       if (!secs.length) list.appendChild(el('div', { class: 'sub', style: 'padding:8px 14px', text: 'No libraries shared with you yet.' }));
       secs.forEach(function (sec) {
-        var rows = el('div', { class: 'd-rows' });
-        var group = el('div', { class: 'd-lib' });
-        var head = el('button', { class: 'd-link d-head', 'aria-expanded': 'false', onclick: function () { toggle(!group.classList.contains('open')); } },
-          icon(sec.type === 'show' ? 'tv' : 'movie'), el('span', { text: sec.title }), el('i', { class: 'chev' }, icon('chev')));
-        function toggle(open) {
-          group.classList.toggle('open', open);
-          head.setAttribute('aria-expanded', String(open));
-          if (!open || rows.childNodes.length) return;
-          rows.appendChild(link('#/lib/' + sec.id, 'grid', 'Everything', 'd-sub'));
-          var wait = el('div', { class: 'd-sub d-wait' }, el('div', { class: 'spin' }));
-          rows.appendChild(wait);
-          sectionHubs(sec.id).then(function (hubs) {
-            wait.remove();
-            // A row with more than it shows: all of it. Else: that row on the library's page.
-            hubs.forEach(function (h) {
-              rows.appendChild(link(h.key ? '#/hub?key=' + encodeURIComponent(h.key) + '&t=' + encodeURIComponent(h.title)
-                : '#/lib/' + sec.id + '?row=' + encodeURIComponent(h.id), null, h.title, 'd-sub'));
-            });
-          }).catch(function () { wait.remove(); });
-        }
-        add(group, [head, rows]);
-        list.appendChild(group);
-        if (sec.id === inLib) toggle(true);
+        var href = '#/lib/' + sec.id;
+        sectionHubs(sec.id).catch(noop); // its page then opens with its rows in hand
+        // A link to where you already are doesn't change the hash: close by hand.
+        list.appendChild(el('a', { class: 'd-link' + (here === href ? ' on' : ''), href: href, onclick: close },
+          icon(sec.type === 'show' ? 'tv' : 'movie'), el('span', { text: sec.title }), el('i', { class: 'chev' }, icon('chev'))));
       });
     }).catch(function (e) { toast(e.message); });
     scrim.appendChild(drawer);
@@ -380,28 +352,41 @@
 
   // ---------- a library ----------
 
-  // Its own rows, each with See all, then everything in it. row: a row to scroll to.
-  function viewLibrary(id, row) {
+  // Its own rows (Recently Added, Recently Released…), each with See all, then everything
+  // in it. Chips at the top jump to each. The back arrow always goes home.
+  function viewLibrary(id) {
     var v = setView();
     searchInput.value = '';
     var title = el('h1', { class: 'page-title' });
-    v.appendChild(el('div', { class: 'page-head' }, backBtn(), title));
+    var mark = el('span', { class: 'lib-mark' });
+    v.appendChild(el('div', { class: 'page-head' },
+      el('button', { class: 'icon-btn back', 'aria-label': 'Home', onclick: function () { location.hash = '#/'; } }, icon('back')),
+      mark, title));
+    var cats = el('div', { class: 'tabs cats' });
     var hubsSlot = el('div'), gridSlot = el('div');
-    add(v, [hubsSlot, el('div', { class: 'section-title' }, 'Everything'), gridSlot]);
+    var allHead = el('div', { class: 'section-title' }, 'Everything');
+    add(v, [cats, hubsSlot, allHead, gridSlot]);
     add(hubsSlot, skeletonRail());
+    function chip(label, target) {
+      cats.appendChild(el('button', { class: 'chip', onclick: function () { target.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, label));
+    }
     allSections().then(function (secs) {
       var sec = secs.filter(function (s) { return s.id === id; })[0];
       if (!sec) { hubsSlot.innerHTML = ''; gridSlot.appendChild(el('div', { class: 'sub', text: "This library isn't shared with you." })); return; }
       title.textContent = sec.title;
+      mark.appendChild(icon(sec.type === 'show' ? 'tv' : 'movie'));
       store('pd_lib', sec.id);
       libraryGrid(sec, gridSlot);
+      // Plex names a library's rows after it ("Recently Added in TV Shows"): here, it's said.
+      var inLib = new RegExp('\\s+in\\s+' + sec.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
       sectionHubs(id).then(function (hubs) {
         hubsSlot.innerHTML = '';
         hubs.forEach(function (h) {
-          var r = hubRail(h);
+          var r = hubRail({ title: h.title.replace(inLib, ''), key: h.key, items: h.items });
           add(hubsSlot, r);
-          if (h.id === row) r[0].scrollIntoView({ block: 'start' });
+          chip(r[0].textContent.replace(/See all$/, ''), r[0]);
         });
+        chip('Everything', allHead);
       }).catch(function () { hubsSlot.innerHTML = ''; });
     }).catch(function (e) { toast(e.message); });
   }
@@ -1447,7 +1432,7 @@
     if (path[0] === 'item' && path[1]) return viewItem(path[1]);
     if (path[0] === 'search') return viewSearch(params.get('q') || '');
     if (path[0] === 'hub') return viewHub(params.get('key') || '', params.get('t') || '');
-    if (path[0] === 'lib' && path[1]) return viewLibrary(path[1], params.get('row'));
+    if (path[0] === 'lib' && path[1]) return viewLibrary(path[1]);
     return viewHome();
   }
 

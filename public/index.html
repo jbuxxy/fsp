@@ -102,7 +102,7 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .avatar img{width:100%; height:100%; object-fit:cover}
 
 /* ---------- layout ---------- */
-#view{padding:0 var(--pad) 60px; animation:rise .45s var(--ease)}
+#view{padding:0 var(--pad) 60px max(var(--pad), 48px); animation:rise .45s var(--ease)}
 @keyframes rise{from{opacity:0; transform:translateY(14px)}}
 .section-title{font-size:26px; font-weight:800; letter-spacing:-.01em; margin:34px 0 16px; display:flex; align-items:center; gap:12px; scroll-margin-top:110px}
 .section-title small{font-size:16px; color:var(--muted); font-weight:600}
@@ -237,7 +237,8 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .sheet .btn{width:100%; margin-top:10px; justify-content:flex-start}
 
 /* libraries drawer, from the left */
-.top .menu-btn{width:60px; height:60px; flex-shrink:0; font-size:26px}
+.drawer-thumb{position:absolute; left:0; top:calc(100% + 14px); width:34px; height:76px; display:grid; place-items:center; border-radius:0 18px 18px 0; font-size:30px; color:var(--gold-ink); background:linear-gradient(135deg,var(--gold-2),var(--gold)); box-shadow:6px 10px 30px -8px rgba(229,160,13,.6); transition:width .2s var(--ease)}
+.drawer-thumb:active{width:40px}
 .scrim.drawer-scrim{padding:0; justify-content:flex-start; align-items:stretch}
 .scrim.drawer-scrim.out{animation:fadeout .22s forwards}
 .drawer{width:min(400px,86vw); height:100%; display:flex; flex-direction:column; background:rgba(18,18,26,.96); border-right:1px solid var(--line); box-shadow:30px 0 80px -20px #000; animation:slidein .3s var(--ease); padding-top:env(safe-area-inset-top)}
@@ -255,16 +256,15 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .d-link:active{transform:scale(.98); background:var(--glass-2)}
 .d-link.on{background:linear-gradient(135deg,rgba(255,201,77,.16),rgba(229,160,13,.08)); color:var(--gold-2)}
 .d-link.on svg{color:var(--gold-2)}
-.d-head .chev{display:flex; transition:transform .25s var(--ease)}
-.d-head .chev svg{font-size:22px; color:var(--dim)}
-.d-lib.open .d-head{color:var(--text)}
-.d-lib.open .chev{transform:rotate(90deg)}
-.d-rows{display:none; margin:2px 0 8px 27px; padding-left:14px; border-left:1px solid var(--line)}
-.d-lib.open .d-rows{display:block; animation:fade .25s}
-.d-sub{min-height:54px; font-size:18px; font-weight:600; color:var(--muted)}
-.d-sub svg{font-size:20px}
-.d-wait{display:flex; align-items:center; padding:0 16px}
-.d-wait .spin{width:20px; height:20px; border-width:2px}
+.d-link .chev{display:flex}
+.d-link .chev svg{font-size:22px; color:var(--dim)}
+/* a library's page */
+.lib-mark{width:56px; height:56px; border-radius:18px; display:grid; place-items:center; flex-shrink:0; font-size:30px; color:var(--gold-ink); background:linear-gradient(135deg,var(--gold-2),var(--gold)); box-shadow:0 10px 30px -8px rgba(229,160,13,.6)}
+.lib-mark:empty{display:none}
+.tabs.cats{flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; margin-top:18px; gap:10px}
+.tabs.cats::-webkit-scrollbar{display:none}
+.cats .chip{flex-shrink:0; white-space:nowrap; background:var(--glass)}
+.cats .chip:active{transform:scale(.95); background:var(--glass-2)}
 
 /* toast */
 #toast{position:fixed; left:50%; bottom:34px; z-index:200; transform:translate(-50%,160px); opacity:0; pointer-events:none; padding:18px 28px; border-radius:999px; background:rgba(30,30,42,.95); border:1px solid var(--line); font-weight:700; box-shadow:0 20px 50px -10px #000; transition:transform .35s var(--ease); max-width:90vw; text-align:center}
@@ -288,7 +288,7 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .p-mid .icon-btn{width:88px; height:88px; font-size:40px; background:rgba(0,0,0,.45); border-color:rgba(255,255,255,.22)}
 .p-mid .big{width:128px; height:128px; font-size:60px; background:linear-gradient(135deg,var(--gold-2),var(--gold)); color:var(--gold-ink); border:0; box-shadow:0 14px 50px -6px rgba(229,160,13,.7)}
 .skip{position:relative}
-.skip small{position:absolute; font-size:15px; font-weight:800; top:50%; left:50%; transform:translate(-50%,-38%)}
+.skip small{position:absolute; font-size:.28em; font-weight:800; top:50%; left:50%; transform:translate(-50%,-38%)}
 .p-bot{padding:0 28px 26px}
 .p-times{display:flex; justify-content:space-between; font-weight:700; font-variant-numeric:tabular-nums; font-size:18px; color:#e4e4ea; margin-bottom:6px}
 .scrub{position:relative; height:44px; display:flex; align-items:center; cursor:pointer; touch-action:none}
@@ -334,11 +334,15 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
   .logo{font-size:22px; gap:10px}
   .logo-mark{width:38px; height:38px; border-radius:12px; font-size:18px}
   .top .avatar{width:44px; height:44px; margin-left:auto; font-size:18px}
-  .top .menu-btn{width:44px; height:44px; font-size:22px}
+  .drawer-thumb{width:22px; height:52px; font-size:20px; border-radius:0 12px 12px 0; top:calc(100% + 10px)}
+  .drawer-thumb:active{width:28px}
+  #view{padding-left:32px}
   .drawer-head{padding:12px 14px}
   .drawer-head .logo{font-size:22px}
   .d-link{min-height:52px; font-size:17px}
-  .d-sub{min-height:46px; font-size:16px}
+  .lib-mark{width:44px; height:44px; border-radius:14px; font-size:24px}
+  .tabs.cats{margin:14px calc(-1 * var(--pad)) 0; padding:2px var(--pad)}
+  .cats .chip{min-height:44px; padding:0 16px; font-size:15px}
   .search{order:3; flex-basis:100%; max-width:none; height:48px; margin-left:0; padding:0 16px; gap:10px}
   .search svg{font-size:21px}
   .search input{font-size:16px} /* 16px+ stops iOS zooming in on focus */
@@ -435,8 +439,8 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
   .p-title span{font-size:14px}
   .p-mid{gap:26px}
   .p-mid .icon-btn{width:58px; height:58px; font-size:26px}
+  .skip small{font-size:9px}
   .p-mid .big{width:82px; height:82px; font-size:38px}
-  .skip small{font-size:10px}
   .p-bot{padding:0 14px calc(14px + env(safe-area-inset-bottom))}
   .p-times{font-size:14px}
   .scrub{height:36px}
