@@ -212,7 +212,7 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   const m = src.item || {};
   s.now = { user: session.username, title: m.grandparentTitle ? `${m.grandparentTitle} · ${m.title}` : m.title, q, codec, buffer: opts.buffer || 0, since: Date.now() };
   console.log(`[stream] video ${session.username} id=${id} q=${q} ${codec} from ${src.videoCodec}${src.hdr ? ' HDR' : ''} at ${offset.toFixed(1)}s (${useHw ? 'vaapi' : 'software'} decode)`);
-  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0);
+  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.boost !== false);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
 }
 
@@ -257,10 +257,19 @@ function codecArgs(src, q, hw, codec) {
   };
 }
 
+// Sound a car hears over road noise: films are mixed for cinemas (wide dynamics, quiet
+// dialogue), and folding 5.1 to stereo turns the centre (the dialogue) down 3 dB more.
+// Folded with the centre at full level and the surrounds lower, then a compressor lifts
+// quiet passages and a limiter keeps the peaks clean. On an action film's 5.1 track:
+// quiet passages +8 dB, loud ones +1.6, true peak -1.3 dBFS. No lookahead to speak of
+// (5 ms), so it doesn't delay the start the way loudnorm or dynaudnorm would.
+const AUDIO_BOOST = 'aresample=ochl=stereo:clev=1:slev=0.5,'
+  + 'acompressor=threshold=-28dB:ratio=3:attack=20:release=300:makeup=4,alimiter=limit=0.8:level=disabled';
+
 // buffer: seconds to send at once at the start (as fast as the iGPU encodes them), then
 // real time, staying that far ahead: a car with that much in hand rides out a dead zone.
-// 0: real time from the start (a Watch Party's live stream).
-function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0) {
+// 0: real time from the start (a Watch Party's live stream). boost: AUDIO_BOOST.
+function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0, boost = true) {
   const c = codecArgs(src, q, hw, codec);
   return [
     ...c.device,
@@ -268,7 +277,8 @@ function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', bu
     ...inputArgs(src, token, offset),
     '-map', '0:V:0', '-sn', '-dn', // capital V skips cover-art "video" streams
     ...(audio
-      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2']
+      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(boost ? ['-af', AUDIO_BOOST] : []),
+        '-c:a', 'mp2', '-b:a', '192k', '-ar', '44100', '-ac', '2']
       : ['-an']),
     // Frames are dropped to the output rate first, so nothing after works on extras.
     '-vf', [`fps=${src.fps}`, ...c.vf].filter(Boolean).join(','),
@@ -357,13 +367,13 @@ const wrap = (fn) => (req, res) =>
 
 const router = express.Router();
 
-// The player's video, sound included: /api/video?id=&q=&codec=&offset=.
+// The player's video, sound included: /api/video?id=&q=&codec=&offset=&boost=.
 router.get('/video', wrap(async (req, res) => {
   if (!auth.sameOrigin(req)) return res.status(403).json({ error: 'Bad origin' });
   if (!library.isKey(req.query.id)) return res.status(400).json({ error: 'Bad id' });
   const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
   await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
-    { codec: req.query.codec, audio: true, buffer });
+    { codec: req.query.codec, audio: true, buffer, boost: req.query.boost !== '0' });
 }));
 
 // What the player needs before starting: title, duration, resume point, next episode.

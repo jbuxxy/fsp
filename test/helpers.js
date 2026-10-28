@@ -67,6 +67,14 @@ async function fakePlex() {
     }
     let m;
     if ((m = /^\/library\/sections\/(\d+)\/all$/.exec(pathname))) return list(SECTIONS[m[1]] || []);
+    if ((m = /^\/hubs\/sections\/(\d+)$/.exec(pathname))) {
+      const ids = SECTIONS[m[1]] || [];
+      return json({ MediaContainer: { Hub: [
+        { hubIdentifier: 'movie.recentlyadded', title: 'Recently Added', key: `/library/sections/${m[1]}/recentlyAdded`, more: true, Metadata: ids.map((id) => ITEMS[id]) },
+        { hubIdentifier: 'movie.recentlyreleased', title: 'Recently Released', key: `/library/sections/${m[1]}/refresh`, more: true, Metadata: ids.map((id) => ITEMS[id]) },
+        { hubIdentifier: 'movie.empty', title: 'Nothing', Metadata: [] },
+      ] } });
+    }
     if ((m = /^\/library\/metadata\/(\d+)\/children$/.exec(pathname))) return list(CHILDREN[m[1]] || []);
     if ((m = /^\/library\/metadata\/(\d+)$/.exec(pathname))) return ITEMS[m[1]] ? list([m[1]]) : res.writeHead(404).end();
     if (pathname === '/library/all') return list(Object.keys(ITEMS).filter((id) => ITEMS[id].guid === searchParams.get('guid')));

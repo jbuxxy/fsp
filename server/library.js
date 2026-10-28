@@ -9,8 +9,9 @@ const BROWSABLE = new Set(['movie', 'show']);
 const LISTABLE = new Set(['movie', 'show', 'season', 'episode', 'clip']);
 // Rows we already draw ourselves (hero + Continue watching)
 const SKIP_HUBS = /^home\.(continue|ondeck)/;
-// "See all" may only page through library listings, hubs and collections.
-const HUB_KEY = /^\/(library\/sections\/\d+\/all|library\/collections\/\d+\/children|hubs\/)[^\s#]*$/;
+// "See all" may only page through library listings, hubs and collections. (Not any
+// section path: some, like /refresh, act on a GET.)
+const HUB_KEY = /^\/(library\/sections\/\d+\/(all|recentlyAdded|newest|onDeck|unwatched|recentlyViewed)\b|library\/collections\/\d+\/children|hubs\/)[^\s#]*$/;
 
 const isKey = (v) => /^\d{1,12}$/.test(String(v));
 
@@ -182,8 +183,20 @@ router.get('/home', wrap(async (req, res) => {
   const ids = (await visibleSections(token)).map((s) => s.id);
   if (!ids.length) return res.json({ hubs: [] });
   const qs = new URLSearchParams({ contentDirectoryID: ids.join(','), count: 20 });
-  const mc = await plex.pms(`/hubs/promoted?${qs}`, token);
-  const hubs = ((mc.MediaContainer && mc.MediaContainer.Hub) || [])
+  res.json({ hubs: hubRows(await plex.pms(`/hubs/promoted?${qs}`, token)) });
+}));
+
+// A library's own rows (Recently Added, Recently Released, Top Unwatched, its
+// collections…), as Plex sets them for that library under Manage Recommendations.
+router.get('/section/:id/hubs', wrap(async (req, res) => {
+  if (!isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
+  const token = req.session.serverToken;
+  if (!(await visibleSections(token)).some((s) => s.id === req.params.id)) return res.status(404).json({ error: 'Not found' });
+  res.json({ hubs: hubRows(await plex.pms(`/hubs/sections/${req.params.id}?${new URLSearchParams({ count: 20 })}`, token)) });
+}));
+
+function hubRows(mc) {
+  return ((mc.MediaContainer && mc.MediaContainer.Hub) || [])
     .filter((h) => !SKIP_HUBS.test(h.hubIdentifier || '') && (h.Metadata || []).length)
     .map((h) => ({
       id: h.hubIdentifier,
@@ -192,8 +205,7 @@ router.get('/home', wrap(async (req, res) => {
       items: h.Metadata.filter((m) => LISTABLE.has(m.type)).map(slim),
     }))
     .filter((h) => h.items.length);
-  res.json({ hubs });
-}));
+}
 
 // "See all" for a hub row, paged.
 router.get('/hub', wrap(async (req, res) => {

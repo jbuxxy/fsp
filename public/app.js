@@ -80,7 +80,11 @@
     shield: 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z',
     bolt: 'M7 2v11h3v9l7-12h-4l4-8z',
     star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
-    restart: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z'
+    restart: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
+    menu: 'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z',
+    home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
+    chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+    grid: 'M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z'
   };
 
   function icon(name) {
@@ -263,6 +267,7 @@
       me.thumb ? el('img', { src: me.thumb, alt: '', onerror: function () { this.replaceWith(document.createTextNode(initial())); } }) : initial());
 
     app.appendChild(el('header', { class: 'top' },
+      el('button', { class: 'icon-btn menu-btn', 'aria-label': 'Libraries', onclick: openDrawer }, icon('menu')),
       el('div', { class: 'logo', role: 'link', 'aria-label': 'Home', onclick: goHome },
         logoMark(), wordmark()),
       el('label', { class: 'search' }, icon('search'), searchInput),
@@ -275,7 +280,7 @@
   // The logo: the home page, from anywhere. Already there (route() keeps a page it's
   // showing, for coming back from the player): drawn afresh, from the top.
   function goHome() {
-    if (location.hash.replace(/^#\/?/, '') === '') { lastView = ''; viewHome(null); window.scrollTo(0, 0); }
+    if (location.hash.replace(/^#\/?/, '') === '') { lastView = ''; viewHome(); window.scrollTo(0, 0); }
     else location.hash = '#/';
   }
 
@@ -303,6 +308,104 @@
     document.body.appendChild(scrim);
   }
 
+  // ---------- libraries drawer ----------
+
+  // From the left: Home, then every library with its own rows (Recently Added, Recently
+  // Released…) under it. The library you're in is open; tap another to open its rows.
+  var libHubs = {}; // section id -> Promise of its rows, for the drawer and the library page
+  function sectionHubs(id) {
+    if (!libHubs[id]) {
+      libHubs[id] = api('/api/section/' + id + '/hubs').then(function (r) { return r.hubs; });
+      libHubs[id].catch(function () { delete libHubs[id]; });
+    }
+    return libHubs[id];
+  }
+  function allSections() { return sections ? Promise.resolve(sections) : api('/api/sections').then(function (s) { return (sections = s); }); }
+
+  function openDrawer() {
+    var here = location.hash || '#/';
+    var scrim = el('div', { class: 'scrim drawer-scrim', onclick: function (e) { if (e.target === scrim) close(); } });
+    var list = el('nav', { class: 'drawer-list' });
+    var drawer = el('aside', { class: 'drawer', role: 'dialog', 'aria-label': 'Libraries' },
+      el('div', { class: 'drawer-head' },
+        el('div', { class: 'logo' }, logoMark(), wordmark()),
+        el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('close'))),
+      list);
+    function close() {
+      document.removeEventListener('keydown', onKey);
+      drawer.classList.add('out'); scrim.classList.add('out');
+      setTimeout(function () { scrim.remove(); }, 220);
+    }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    document.addEventListener('keydown', onKey);
+    // A link to where you already are doesn't change the hash: close by hand.
+    function link(href, iconName, label, cls) {
+      return el('a', { class: 'd-link' + (cls ? ' ' + cls : '') + (href === here ? ' on' : ''), href: href, onclick: close },
+        iconName ? icon(iconName) : null, el('span', { text: label }));
+    }
+    list.appendChild(link('#/', 'home', 'Home'));
+    list.appendChild(el('div', { class: 'd-label', text: 'Libraries' }));
+    var inLib = (/^#\/lib\/(\d+)/.exec(here) || [])[1];
+    allSections().then(function (secs) {
+      if (!secs.length) list.appendChild(el('div', { class: 'sub', style: 'padding:8px 14px', text: 'No libraries shared with you yet.' }));
+      secs.forEach(function (sec) {
+        var rows = el('div', { class: 'd-rows' });
+        var group = el('div', { class: 'd-lib' });
+        var head = el('button', { class: 'd-link d-head', 'aria-expanded': 'false', onclick: function () { toggle(!group.classList.contains('open')); } },
+          icon(sec.type === 'show' ? 'tv' : 'movie'), el('span', { text: sec.title }), el('i', { class: 'chev' }, icon('chev')));
+        function toggle(open) {
+          group.classList.toggle('open', open);
+          head.setAttribute('aria-expanded', String(open));
+          if (!open || rows.childNodes.length) return;
+          rows.appendChild(link('#/lib/' + sec.id, 'grid', 'Everything', 'd-sub'));
+          var wait = el('div', { class: 'd-sub d-wait' }, el('div', { class: 'spin' }));
+          rows.appendChild(wait);
+          sectionHubs(sec.id).then(function (hubs) {
+            wait.remove();
+            // A row with more than it shows: all of it. Else: that row on the library's page.
+            hubs.forEach(function (h) {
+              rows.appendChild(link(h.key ? '#/hub?key=' + encodeURIComponent(h.key) + '&t=' + encodeURIComponent(h.title)
+                : '#/lib/' + sec.id + '?row=' + encodeURIComponent(h.id), null, h.title, 'd-sub'));
+            });
+          }).catch(function () { wait.remove(); });
+        }
+        add(group, [head, rows]);
+        list.appendChild(group);
+        if (sec.id === inLib) toggle(true);
+      });
+    }).catch(function (e) { toast(e.message); });
+    scrim.appendChild(drawer);
+    document.body.appendChild(scrim);
+  }
+
+  // ---------- a library ----------
+
+  // Its own rows, each with See all, then everything in it. row: a row to scroll to.
+  function viewLibrary(id, row) {
+    var v = setView();
+    searchInput.value = '';
+    var title = el('h1', { class: 'page-title' });
+    v.appendChild(el('div', { class: 'page-head' }, backBtn(), title));
+    var hubsSlot = el('div'), gridSlot = el('div');
+    add(v, [hubsSlot, el('div', { class: 'section-title' }, 'Everything'), gridSlot]);
+    add(hubsSlot, skeletonRail());
+    allSections().then(function (secs) {
+      var sec = secs.filter(function (s) { return s.id === id; })[0];
+      if (!sec) { hubsSlot.innerHTML = ''; gridSlot.appendChild(el('div', { class: 'sub', text: "This library isn't shared with you." })); return; }
+      title.textContent = sec.title;
+      store('pd_lib', sec.id);
+      libraryGrid(sec, gridSlot);
+      sectionHubs(id).then(function (hubs) {
+        hubsSlot.innerHTML = '';
+        hubs.forEach(function (h) {
+          var r = hubRail(h);
+          add(hubsSlot, r);
+          if (h.id === row) r[0].scrollIntoView({ block: 'start' });
+        });
+      }).catch(function () { hubsSlot.innerHTML = ''; });
+    }).catch(function (e) { toast(e.message); });
+  }
+
   // ---------- home ----------
 
   function greeting() {
@@ -310,7 +413,7 @@
     return h < 5 ? 'Up late' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   }
 
-  function viewHome(secId) {
+  function viewHome() {
     var v = setView();
     searchInput.value = '';
     v.appendChild(el('h1', { class: 'greet' }, greeting() + ', ', el('span', { text: me.username }), ' 👋'));
@@ -337,11 +440,10 @@
       r.hubs.forEach(function (h) { add(hubsSlot, hubRail(h)); });
     }).catch(function () { hubsSlot.innerHTML = ''; });
 
-    (sections ? Promise.resolve(sections) : api('/api/sections')).then(function (secs) {
-      sections = secs;
+    allSections().then(function (secs) {
       if (!secs.length) { gridSlot.appendChild(el('div', { class: 'sub', style: 'margin-top:30px', text: 'No movie or TV libraries are shared with you yet.' })); return; }
       browseSlot.appendChild(el('div', { class: 'section-title' }, 'Browse'));
-      var cur = secs.filter(function (s) { return s.id === (secId || store('pd_lib')); })[0] || secs[0];
+      var cur = secs.filter(function (s) { return s.id === store('pd_lib'); })[0] || secs[0];
       function pick(sec) {
         cur = sec;
         store('pd_lib', sec.id);
@@ -626,7 +728,8 @@
       id: id, q: NATIVE ? store('pd_qv') || 'orig' : Math.min(parseInt(store('pd_q'), 10) || 1080, window.H264 ? H264.maxQ() : 720),
       codec: 'h264', backend: null, offset: t || 0, frames: 0, vOff: null,
       playing: false, ended: false, info: null, lastFrame: 0, reported: 0,
-      jsm: null, canvas: null, ui: {}, native: NATIVE
+      jsm: null, canvas: null, ui: {}, native: NATIVE,
+      boost: store('pd_boost') !== '0' // the car's sound: dialogue boosted (the server's AUDIO_BOOST)
     };
     buildPlayer(p);
     api('/api/play/' + id + '?q=' + p.q).then(function (info) {
@@ -675,6 +778,13 @@
         c[1], c[2] && el('small', { text: c[2] }));
     }));
     u.seg = qs;
+    // On by default; off: the film's own mix. Kept for this car.
+    u.boost = p.native ? null : el('div', { class: 'seg' }, el('button', { class: p.boost ? 'on' : '', onclick: function () {
+      p.boost = !p.boost;
+      store('pd_boost', p.boost ? '1' : '0');
+      u.boost.firstChild.classList.toggle('on', p.boost);
+      if (p.playing) start(p, position(p));
+    } }, 'Boost dialogue'));
     var volIn = el('input', { type: 'range', min: 0, max: 100, value: Math.round(vol * 100), 'aria-label': 'Volume' });
     volIn.addEventListener('input', function () {
       vol = volIn.value / 100; store('pd_vol', vol);
@@ -696,9 +806,15 @@
         u.scrub,
         el('div', { class: 'p-row' },
           qs,
+          u.boost,
           IS_TOUCH ? null : el('div', { class: 'vol' }, icon('vol'), volIn), // iOS ignores audio.volume
           el('div', { class: 'grow' }))));
-    u.ui.addEventListener('click', function (e) { if (e.target === u.ui || e.target.classList.contains('p-mid')) toggleUI(p); });
+    // A tap anywhere but a control shows or hides the controls. The tap that just showed
+    // them (on press, below) doesn't hide them again on its click.
+    u.ui.addEventListener('click', function (e) {
+      if (Date.now() - (p.uiShownAt || 0) < 600) return;
+      if (!e.target.closest('button, a, input, .scrub, .seg, .vol')) toggleUI(p);
+    });
 
     if (p.native) {
       u.video = el('video', { playsinline: '', 'webkit-playsinline': '', preload: 'auto' });
@@ -737,7 +853,9 @@
     if (p.ui.ui.classList.contains('off')) showUI(p);
     else if (p.playing) { clearTimeout(p.uiTimer); p.ui.ui.classList.add('off'); }
   }
-  document.addEventListener('pointerdown', function () { if (P && P.ui.ui.classList.contains('off')) showUI(P); }, true);
+  document.addEventListener('pointerdown', function () {
+    if (P && P.ui.ui.classList.contains('off')) { P.uiShownAt = Date.now(); showUI(P); }
+  }, true);
 
   // Back after the phone was locked (or the page away) for a while: iOS hands the sound
   // back stuck, and the canvas may not show new pictures until it's made anew. One tap
@@ -786,7 +904,7 @@
   function reading(p) {
     var j = p.jsm, out = j && j.audioOut, v = j && j.video;
     return {
-      title: p.info && p.info.title, q: p.q, codec: p.codec, backend: p.backend, tier: H264.carTier(), target: p.bufferS,
+      title: p.info && p.info.title, q: p.q, codec: p.codec, backend: p.backend, tier: H264.carTier(), target: p.bufferS, boost: p.boost,
       pos: Math.round(position(p)), have: j ? +H264.buffered(j).toFixed(1) : null, sound: j && j.steady ? +j.steady.ahead().toFixed(1) : out ? +out.enqueuedTime.toFixed(1) : null,
       state: j && j.steady ? j.steady.state : null, rebuffers: (p.rebuffers || []).length, wake: wakeState, restarts: (v && v.restarts) || 0,
       fps: parseInt(p.ui.fps.textContent, 10) || 0, gaps: (out && out.gaps) || 0, waiting: v && v.queue ? v.queue.length : null,
@@ -808,7 +926,7 @@
     if (testRun && Date.now() - (p.testSent || 0) >= 10000) { p.testSent = Date.now(); var r = reading(p); r.ev = 'sample'; testSend(r); }
     var j = p.jsm, out = j && j.audioOut, v = j && j.video;
     p.statsText.textContent = [
-      p.q + 'p ' + p.codec + (p.codec === 'h264' ? '/' + p.backend : '') + '  tier ' + H264.carTier() + '  buffer target ' + p.bufferS + ' s',
+      p.q + 'p ' + p.codec + (p.codec === 'h264' ? '/' + p.backend : '') + '  tier ' + H264.carTier() + '  buffer target ' + p.bufferS + ' s' + (p.boost ? '  boost' : ''),
       'in hand ' + (j ? H264.buffered(j).toFixed(1) : '-') + ' s   sound decoded ' + (out ? out.enqueuedTime.toFixed(1) : '-') + ' s',
       (p.ui.fps.textContent || '-') + '   sound gaps ' + ((out && out.gaps) || 0) + '   pictures waiting ' + (v && v.queue ? v.queue.length : '-'),
       'decode ' + (v && v.decodeTime != null ? Math.round(v.decodeTime * 1000) + ' ms' : '-') + (j && j.clockStalled ? '   clock stalled' : ''),
@@ -883,7 +1001,7 @@
     // Seconds of video FSP sends ahead: a car on patchy mobile data rides out a dead zone
     // that long. Less on older cars, which have less memory to spare.
     var buffer = p.bufferS = H264.carTier() === 'new' ? 60 : 20;
-    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer; };
+    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer + '&boost=' + (p.boost ? 1 : 0); };
     var url = at(v);
     p.fpsCount = 0; p.fpsAt = Date.now();
     p.noteStart = 0;
@@ -1321,7 +1439,7 @@
     if (!me) return;
     var key = path[0] === 'play' ? lastView : h;
     if (path[0] === 'play') {
-      if (!lastView) { lastView = ''; viewHome(null); } // deep link: give the player something behind it
+      if (!lastView) { lastView = ''; viewHome(); } // deep link: give the player something behind it
       return openPlayer(path[1], parseFloat(params.get('t')) || 0);
     }
     if (key === lastView && viewEl && viewEl.childNodes.length) return; // returning from the player
@@ -1329,8 +1447,8 @@
     if (path[0] === 'item' && path[1]) return viewItem(path[1]);
     if (path[0] === 'search') return viewSearch(params.get('q') || '');
     if (path[0] === 'hub') return viewHub(params.get('key') || '', params.get('t') || '');
-    if (path[0] === 'lib' && path[1]) return viewHome(path[1]);
-    return viewHome(null);
+    if (path[0] === 'lib' && path[1]) return viewLibrary(path[1], params.get('row'));
+    return viewHome();
   }
 
   window.addEventListener('hashchange', route);

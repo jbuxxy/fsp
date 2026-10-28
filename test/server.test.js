@@ -225,7 +225,13 @@ test("the player's stream: the picture and its sound in one stream, from a 4K ti
   assert.ok((await readFor(r, { bytes: 3000, ms: 4000 })) >= 3000);
   const [run] = streams(srv);
   assert.equal(run[run.indexOf('-c:a') + 1], 'mp2');
+  assert.ok(run.includes('-af'), 'dialogue boosted');
   assert.equal(run[run.indexOf('-i') + 1], `${plex.url}/library/parts/1080/file.mkv`);
+
+  // Boost off, for this car: the film's own mix.
+  const plain = await fetch(url + '&boost=0', { headers: { cookie: srv.cookie.owner } });
+  await readFor(plain, { bytes: 3000, ms: 4000 });
+  assert.ok(!streams(srv).at(-1).includes('-af'));
 
   assert.equal((await fetch(url)).status, 401);
   assert.equal((await fetch(url, { headers: { cookie: srv.cookie.owner, origin: 'https://evil.example' } })).status, 403);
@@ -276,6 +282,16 @@ test('a library listing is fetched once, however many ask at the same time', asy
   const lists = await Promise.all([1, 2, 3].map(() => json(get(srv, '/api/sections', { cookie: srv.cookie.owner }))));
   assert.deepEqual(lists[0].map((s) => s.title), ['Movies', 'TV Shows'], 'not the 4K copy');
   for (const id of [1, 2, 3]) assert.equal(plex.hits[`/library/sections/${id}/all`], 1);
+});
+
+test("a library's own rows: only for libraries shown, See all only through listings", async (t) => {
+  const { srv } = await setup(t);
+  const hubs = (id) => get(srv, `/api/section/${id}/hubs`, { cookie: srv.cookie.owner });
+  const { hubs: rows } = await json(hubs(1));
+  assert.deepEqual(rows.map((h) => [h.title, h.key]), [['Recently Added', '/library/sections/1/recentlyAdded'], ['Recently Released', null]], 'no See all for a path that acts; no empty rows');
+  assert.ok(rows[0].items.length);
+  assert.equal((await hubs(2)).status, 404, 'not the 4K copy');
+  assert.equal((await hubs('x')).status, 400);
 });
 
 test('car tickets: Frunk gets one over the LAN, the car streams straight from FSP with it, once', async (t) => {
