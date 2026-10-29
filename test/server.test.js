@@ -298,7 +298,10 @@ test("the player's title info: sound tracks, text subtitles, intro and credits, 
   const { srv } = await setup(t);
   const info = await json(get(srv, '/api/play/41?q=720', { cookie: srv.cookie.owner }));
   assert.deepEqual(info.audios.map((a) => [a.id, a.selected]), [[1, true], [3, false]]);
-  assert.deepEqual(info.subs.map((x) => x.title), ['English', 'Spanish (SRT External)'], 'not the picture-based PGS');
+  assert.deepEqual(info.subs.map((x) => x.title), ['English', 'English Forced', 'Spanish (SRT External)'], 'not the picture-based PGS');
+  assert.deepEqual(info.subs.map((x) => x.forced), [false, true, false], 'forced tracks marked');
+  assert.equal(info.subs[1].lang, 'eng');
+  assert.equal(info.audios[0].lang, 'eng', 'sound tracks carry their language, to match forced subtitles to');
   assert.deepEqual(info.markers, [{ type: 'intro', start: 0, end: 30000 }, { type: 'credits', start: 400000, end: 420000 }]);
   assert.equal(info.preview, '/library/parts/1080/indexes/sd/');
 });

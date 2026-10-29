@@ -83,9 +83,14 @@ function pickSource(item, q) {
   return {
     // The tracks there are to pick from: sound by its index in the file (what ffmpeg maps),
     // subtitles by Plex's id (text ones only: the car draws them itself).
-    audios: streams.filter((s) => s.streamType === 2 && s.index != null).map((s) => ({ id: s.index, title: name(s), selected: s === audio })),
+    // Forced subtitles (the foreign-language lines only) are matched to the sound track by language.
+    audios: streams.filter((s) => s.streamType === 2 && s.index != null)
+      .map((s) => ({ id: s.index, title: name(s), selected: s === audio, lang: s.languageCode || null })),
     subs: streams.filter((s) => s.streamType === 3 && TEXT_SUBS.has(String(s.codec || '').toLowerCase()))
-      .map((s) => ({ id: s.id, title: name(s), selected: !!s.selected, index: s.index, key: s.key || null })),
+      .map((s) => ({
+        id: s.id, title: name(s), selected: !!s.selected, index: s.index, key: s.key || null,
+        lang: s.languageCode || null, forced: !!s.forced || /\bforced\b/i.test(s.title || ''),
+      })),
     partId: part.id,
     previews: part.indexes === 'sd', // Plex made scrub pictures for it
     url: plex.PLEX_URL + part.key,
@@ -410,7 +415,7 @@ router.get('/play/:id', wrap(async (req, res) => {
     busy,
     next,
     audios: src.audios,
-    subs: src.subs.map(({ id, title, selected }) => ({ id, title, selected })),
+    subs: src.subs.map(({ id, title, selected, lang, forced }) => ({ id, title, selected, lang, forced })),
     // Where the intro and the credits are (episodes Plex has analysed), in ms.
     markers: (m.Marker || []).filter((k) => k.type === 'intro' || k.type === 'credits')
       .map((k) => ({ type: k.type, start: k.startTimeOffset, end: k.endTimeOffset })),

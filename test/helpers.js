@@ -17,9 +17,10 @@ function media(height, codec = 'h264') {
       id: height, key: `/library/parts/${height}/file.mkv`, indexes: 'sd',
       Stream: [
         { streamType: 1, codec, frameRate: '23.976' },
-        { streamType: 2, index: 1, selected: true, displayTitle: 'English (EAC3 5.1)' },
+        { streamType: 2, index: 1, selected: true, languageCode: 'eng', displayTitle: 'English (EAC3 5.1)' },
         { streamType: 2, index: 3, displayTitle: 'Commentary' },
-        { streamType: 3, id: 501, index: 2, codec: 'srt', displayTitle: 'English' },
+        { streamType: 3, id: 501, index: 2, codec: 'srt', languageCode: 'eng', displayTitle: 'English' },
+        { streamType: 3, id: 504, index: 5, codec: 'srt', languageCode: 'eng', forced: true, displayTitle: 'English Forced' },
         { streamType: 3, id: 502, index: 4, codec: 'pgs', displayTitle: 'English (PGS)' },
         { streamType: 3, id: 503, codec: 'srt', key: '/library/streams/503', displayTitle: 'Spanish (SRT External)' },
       ],

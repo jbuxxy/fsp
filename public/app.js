@@ -81,6 +81,7 @@
     bolt: 'M7 2v11h3v9l7-12h-4l4-8z',
     star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
     restart: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
+    eq: 'M7 18h2V6H7v12zm4 4h2V2h-2v20zm-8-8h2v-4H3v4zm12 4h2V6h-2v12zm4-8v4h2v-4h-2z',
     chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
     cc: 'M19 4H5c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z',
     people: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z'
@@ -854,8 +855,7 @@
       p.ui.sub.textContent = isEp ? epCode(info) + ' — ' + info.title : (info.year || '');
       p.ui.dur.textContent = clock(info.duration / 1000);
       if (info.busy && !p.native) return message(p, 'Too many people are watching right now', 'Try again', function () { start(p, p.offset); });
-      var plexSub = (info.subs || []).filter(function (x) { return x.selected; })[0];
-      if (plexSub && store('pd_subs') !== '0') setSub(p, plexSub.id);
+      autoSub(p);
       var art = thumb(info.art || info.thumb, 1280, 720);
       if (art) p.ui.still.style.backgroundImage = 'url("' + art + '")';
       if (p.native) return start(p, p.offset);
@@ -894,8 +894,9 @@
         c[1], c[2] && el('small', { text: c[2] }));
     }));
     u.seg = qs;
-    // Sound & subtitles: a panel over the picture (built when opened, from the title's tracks).
-    u.tracks = el('button', { class: 'icon-btn tracks-btn', 'aria-label': 'Sound and subtitles', onclick: function (e) { e.stopPropagation(); toggleTracks(p); } }, icon('cc'));
+    // Sound, and subtitles: each a panel over the picture (built when opened, from the title's tracks).
+    u.tracks = el('button', { class: 'icon-btn tracks-btn', 'aria-label': 'Subtitles', onclick: function (e) { e.stopPropagation(); toggleTracks(p, 'subs'); } }, icon('cc'));
+    u.soundBtn = p.native ? null : el('button', { class: 'icon-btn tracks-btn', 'aria-label': 'Sound', onclick: function (e) { e.stopPropagation(); toggleTracks(p, 'sound'); } }, icon('eq'));
     u.subEl = el('div', { class: 'p-subs' });
     u.skipIntro = el('button', { class: 'btn btn-glass skip-intro hidden', onclick: function (e) {
       e.stopPropagation();
@@ -923,9 +924,10 @@
         u.scrub,
         el('div', { class: 'p-row' },
           qs,
+          el('div', { class: 'grow' }),
+          u.soundBtn,
           u.tracks,
-          IS_TOUCH ? null : el('div', { class: 'vol' }, icon('vol'), volIn), // iOS ignores audio.volume
-          el('div', { class: 'grow' }))));
+          IS_TOUCH ? null : el('div', { class: 'vol' }, icon('vol'), volIn))));  // iOS ignores audio.volume
     // A tap anywhere but a control shows or hides the controls. The tap that just showed
     // them (on press, below) doesn't hide them again on its click.
     u.ui.addEventListener('click', function (e) {
@@ -1265,18 +1267,20 @@
 
   // ---------- sound & subtitles ----------
 
-  // The panel: the car's sound (film / boost / night), the title's sound tracks, and its
-  // subtitles. Sound and track changes restart the stream where it is; subtitles don't.
-  function toggleTracks(p) {
-    var u = p.ui;
-    if (u.panel) { u.panel.remove(); u.panel = null; return; }
+  // The panels: 'sound' (film / boost / night, and the title's sound tracks) or 'subs' (its
+  // subtitles). Sound and track changes restart the stream where it is; subtitles don't.
+  // Its own button again (or no kind: a tap outside) closes it; the other button swaps it.
+  var SOUND_NOTES = ['The film\'s own mix', 'Dialogue lifted, quiet parts louder', 'Even quieter loud parts, for quiet passengers'];
+  function toggleTracks(p, kind) {
+    var u = p.ui, was = u.panelKind;
+    if (u.panel) { u.panel.remove(); u.panel = null; u.panelKind = null; if (!kind || kind === was) return; }
     if (!p.info) return;
     showUI(p);
     clearTimeout(p.uiTimer); // open: the controls stay
     function section(title, rows) { return rows ? el('div', { class: 'tp-sec' }, el('div', { class: 'd-label', text: title }), rows) : null; }
     function choice(label, on, fn) {
       // Picked: drawn again (closed and opened) to move the tick.
-      return el('button', { class: 'tp-row' + (on ? ' on' : ''), onclick: function (e) { e.stopPropagation(); fn(); toggleTracks(p); toggleTracks(p); } },
+      return el('button', { class: 'tp-row' + (on ? ' on' : ''), onclick: function (e) { e.stopPropagation(); fn(); toggleTracks(p); toggleTracks(p, kind); } },
         el('span', { text: label }), on ? icon('check') : null);
     }
     var sound = p.native ? null : el('div', { class: 'seg tp-seg' }, [['Film', 0], ['Boost', 1], ['Night', 2]].map(function (c) {
@@ -1285,34 +1289,61 @@
         p.sound = c[1]; store('pd_sound', String(c[1]));
         [].forEach.call(this.parentNode.children, function (b) { b.classList.remove('on'); });
         this.classList.add('on');
+        note.textContent = SOUND_NOTES[p.sound];
         if (p.playing) start(p, position(p));
       } }, c[0]);
     }));
     var audios = p.info.audios || [];
     var cur = p.audio != null ? p.audio : (audios.filter(function (a) { return a.selected; })[0] || {}).id;
     var tracks = !p.native && audios.length > 1 ? el('div', null, audios.map(function (a) {
-      return choice(a.title, a.id === cur, function () { p.audio = a.id; if (p.playing) start(p, position(p)); });
+      return choice(a.title, a.id === cur, function () { p.audio = a.id; autoSub(p); if (p.playing) start(p, position(p)); });
     })) : null;
-    var subs = (p.info.subs || []).length ? el('div', null, [choice('Off', !p.sub, function () { setSub(p, null); })].concat(p.info.subs.map(function (x) {
-      return choice(x.title, p.sub === x.id, function () { setSub(p, x.id); });
-    }))) : null;
+    // English first (then the sound track's own language), the rest in Plex's order.
+    var aLang = (audios.filter(function (a) { return a.id === cur; })[0] || {}).lang;
+    function rank(x) { return /^en/.test(x.lang || '') || /^English/i.test(x.title) ? 0 : x.lang && x.lang === aLang ? 1 : 2; }
+    var subList = (p.info.subs || []).map(function (x, i) { return [x, i]; })
+      .sort(function (a, b) { return rank(a[0]) - rank(b[0]) || a[1] - b[1]; }).map(function (x) { return x[0]; });
+    var subs = subList.length ? el('div', null, [choice('Off', !p.sub, function () { p.subPicked = true; setSub(p, null); })].concat(subList.map(function (x) {
+      return choice(x.title, p.sub === x.id, function () { p.subPicked = true; setSub(p, x.id); });
+    })), el('div', { class: 'tp-sep' }), choice('Forced subtitles automatically', store('pd_forced') !== '0', function () {
+      store('pd_forced', store('pd_forced') !== '0' ? '0' : '1');
+      autoSub(p);
+    }), el('div', { class: 'tp-note', text: 'Foreign-language lines, in your sound track\'s language, even with subtitles off' })) : null;
+    var note = el('div', { class: 'tp-note', text: SOUND_NOTES[p.sound] });
+    var body = kind === 'sound'
+      ? [section('Mode', sound && el('div', null, sound, note)), section('Sound track', tracks)]
+      : [subs || el('div', { class: 'tp-note', text: 'No text subtitles for this title.' })];
     u.panel = el('div', { class: 'p-panel', onclick: function (e) { e.stopPropagation(); } },
-      el('div', { class: 'tp-head' }, el('b', { text: 'Sound & subtitles' }),
-        el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: function (e) { e.stopPropagation(); toggleTracks(p); } }, icon('close'))),
-      section('Sound', sound && el('div', null, sound, el('div', { class: 'tp-note', text: ['The film\'s own mix', 'Dialogue lifted, quiet parts louder', 'Even quieter loud parts, for quiet passengers'][p.sound] }))),
-      section('Sound track', tracks),
-      section('Subtitles', subs || el('div', { class: 'tp-note', text: 'No text subtitles for this title.' })));
+      [el('div', { class: 'tp-head' }, el('b', { text: kind === 'sound' ? 'Sound' : 'Subtitles' }),
+        el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: function (e) { e.stopPropagation(); toggleTracks(p); } }, icon('close')))].concat(body));
+    u.panelKind = kind;
     u.stage.appendChild(u.panel);
   }
 
   // Subtitles: the track's cues, fetched once per title and track, drawn over the picture.
-  function setSub(p, id) {
+  function setSub(p, id, auto) {
+    p.subAuto = !!auto;
+    if (!auto) store('pd_subs', id ? '1' : '0');
+    if (p.sub === id) return;
     p.sub = id; p.subs = null; p.ui.subEl.textContent = '';
-    store('pd_subs', id ? '1' : '0');
     if (!id) return;
     api('/api/subs/' + p.id + '?stream=' + id).then(function (cues) {
       if (P === p && p.sub === id) { p.subs = cues; p.subAt = 0; }
     }).catch(function () { if (P === p && p.sub === id) toast("Couldn't load those subtitles"); });
+  }
+  // The track to show without being asked, until one is picked for this title: the one Plex has
+  // selected (unless subtitles were last turned off), else (like Plex's "shown with foreign audio")
+  // a forced track in the sound track's language, for the lines spoken in another language.
+  function autoSub(p) {
+    if (p.subPicked || !p.info) return;
+    var subs = p.info.subs || [], audios = p.info.audios || [];
+    var plexSub = subs.filter(function (x) { return x.selected; })[0];
+    if (plexSub && store('pd_subs') !== '0') return setSub(p, plexSub.id, true);
+    var a = p.audio != null ? audios.filter(function (x) { return x.id === p.audio; })[0] : audios.filter(function (x) { return x.selected; })[0];
+    var lang = a && a.lang;
+    var forced = store('pd_forced') === '0' ? null : subs.filter(function (x) { return x.forced && (!lang || !x.lang || x.lang === lang); })[0];
+    if (forced) setSub(p, forced.id, true);
+    else if (p.subAuto) setSub(p, null, true);
   }
   function paintSub(p, pos) {
     var c = p.subs, el2 = p.ui.subEl;
