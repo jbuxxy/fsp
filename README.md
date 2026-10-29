@@ -30,6 +30,21 @@ It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-vid
 - **Shows up in Plex and Tautulli** as "FSP · Tesla", "FSP · iPhone" and so on, with progress and watched status kept in sync.
 - **Watch Party in the car** with [Frunk](https://github.com/jbuxxy/frunk) (optional): one shared stream per party, however many cars join.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/home.png" alt="Home: a rotating banner of new titles, library cards and Plex's rows"></td>
+    <td><img src="docs/screenshots/library.png" alt="A library page: sorting, Unwatched and genre filters, and an A–Z jump"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/sound.png" alt="The car player's Sound panel: Film, Boost and Night, and the sound tracks"></td>
+    <td><img src="docs/screenshots/subtitles.png" alt="The car player's Subtitles panel, with a forced track turned on by itself"></td>
+  </tr>
+</table>
+
+<sub>From a made-up demo library.</sub>
+
 ## How it works
 
 ```
