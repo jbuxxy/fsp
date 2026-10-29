@@ -335,22 +335,22 @@
     sheet.appendChild(switchSlot);
     api('/auth/profiles').then(function (list) {
       if (list.length < 2) return;
-      switchSlot.appendChild(el('button', { class: 'btn btn-glass', onclick: function () { profilePicker(sheet, list); } }, icon('people'), 'Switch profile'));
+      switchSlot.appendChild(el('button', { class: 'btn btn-glass', onclick: function () { profilePicker(sheet, list); } }, icon('people'), 'Switch Profile'));
     }).catch(noop);
     // Owner only (the page itself is locked to the owner too)
-    if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car check'));
-    if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser check'));
+    if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car Check'));
+    if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser Check'));
     // Already fullscreen in the car: nothing to offer (a page can't take the car out of it).
     if (CAN_FULLSCREEN && !(IS_TESLA && inFullscreen())) {
       var full = inFullscreen();
       sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
         scrim.remove();
         if (full) exitFullscreen(); else goFullscreen();
-      } }, icon('tv'), full ? 'Exit fullscreen' : IS_TESLA ? 'Go fullscreen' : 'Fullscreen'));
+      } }, icon('tv'), full ? 'Exit Fullscreen' : IS_TESLA ? 'Go Fullscreen' : 'Fullscreen'));
     }
     sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
       api('/auth/logout', { method: 'POST' }).then(function () { location.replace('/'); });
-    } }, icon('logout'), 'Sign out'));
+    } }, icon('logout'), 'Sign Out'));
     scrim.appendChild(sheet);
     document.body.appendChild(scrim);
   }
