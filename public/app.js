@@ -16,6 +16,37 @@
     return /X11; Linux/.test(ua) && !/Android|CrOS/.test(ua) && navigator.maxTouchPoints > 0;
   })();
   var IS_TOUCH = !IS_TESLA && !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+
+  // Fullscreen. The Tesla browser has no fullscreen button and doesn't report its
+  // state, but it goes fullscreen on youtube.com and stays that way after leaving,
+  // so a pass through youtube.com/redirect turns it on for the rest of the session.
+  // Coming back with ?fs=1 is how we know (the same trick and check as Frunk).
+  // Anywhere else, the browser's own fullscreen.
+  var FS_KEY = 'fsp_fs';
+  if (/[?&]fs=1\b/.test(location.search)) {
+    try { sessionStorage.setItem(FS_KEY, '1'); } catch (e) {}
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
+  function teslaFullscreen() { try { return sessionStorage.getItem(FS_KEY) === '1'; } catch (e) { return false; } }
+  function inFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement) ||
+      !!(window.matchMedia && matchMedia('(display-mode: fullscreen)').matches) || (IS_TESLA && teslaFullscreen());
+  }
+  function goFullscreen() {
+    if (IS_TESLA) {
+      var back = location.origin + '/?fs=1' + location.hash;
+      location.assign('https://www.youtube.com/redirect?q=' + encodeURIComponent(back));
+      return;
+    }
+    var root = document.documentElement;
+    var req = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (req) Promise.resolve(req.call(root)).catch(function () {});
+  }
+  function exitFullscreen() {
+    var exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) Promise.resolve(exit.call(document)).catch(function () {});
+  }
+  var CAN_FULLSCREEN = IS_TESLA || !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
   document.documentElement.classList.add(IS_TESLA ? 'is-tesla' : IS_TOUCH ? 'is-touch' : 'is-desktop');
   // Only the Tesla needs the canvas player (it pauses <video> while driving). Everything
   // else plays Plex's HLS in a regular <video>, decoded by the device's own hardware.
@@ -309,6 +340,14 @@
     // Owner only (the page itself is locked to the owner too)
     if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car check'));
     if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser check'));
+    // Already fullscreen in the car: nothing to offer (a page can't take the car out of it).
+    if (CAN_FULLSCREEN && !(IS_TESLA && inFullscreen())) {
+      var full = inFullscreen();
+      sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
+        scrim.remove();
+        if (full) exitFullscreen(); else goFullscreen();
+      } }, icon('tv'), full ? 'Exit fullscreen' : IS_TESLA ? 'Go fullscreen' : 'Fullscreen'));
+    }
     sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
       api('/auth/logout', { method: 'POST' }).then(function () { location.replace('/'); });
     } }, icon('logout'), 'Sign out'));
