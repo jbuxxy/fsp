@@ -1173,6 +1173,7 @@
         return end && end < p.info.duration / 1000 - 1 ? at(end) : null;
       }),
       fps: (p.info && p.info.fps) || FPS, backend: p.backend,
+      onSoundFull: function () { if (P === p && p.canvas === c) carNote(p, 'sound room full'); },
       onBehind: function () {
         if (P !== p || p.canvas !== c) return;
         if (!p.behindNoted) { p.behindNoted = true; carNote(p, 'fell behind'); }

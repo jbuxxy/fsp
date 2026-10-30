@@ -21,6 +21,7 @@
      createPlayer(url, options): JSMpeg.Player options as usual, plus:
        fps            the stream's constant frame rate
        backend        'webcodecs' | 'wasm' (from support())
+       onSoundFull()  with a buffer: the compressed sound in hand is near filling its room
        onBehind()     the device can't decode in time (for 5 s); it has skipped to the
                       next keyframe. For a note: quality comes from the car's model.
        buffer         seconds the server sends ahead (FSP's solo stream), 0 for live
@@ -747,6 +748,12 @@
     // stream (a new ffmpeg bursts ahead again), at most every 3 minutes. Checked each second.
     if (wall - (this.lowCheckedAt || 0) >= 1) {
       this.lowCheckedAt = wall;
+      // The compressed sound near filling its room (see bufferOptions): say so, once.
+      var room = a.bufferSize || (a.bits && a.bits.bytes.length);
+      if (room && !this.fullNoted && a.lastPts > a.firstPts + 10) {
+        var rate = a.bytesWritten / (a.lastPts - a.firstPts);
+        if (a.bytesWritten - a.decodedTime * rate > 0.85 * room) { this.fullNoted = true; if (p.options && p.options.onSoundFull) p.options.onSoundFull(); }
+      }
       if (this.have(t) < this.buffer / 2 && p.source && p.source.full && !p.source.full()) {
         this.lowSince = this.lowSince || wall;
         if (wall - this.lowSince > 60 && wall - this.refreshedAt > 180 && p.source.refresh) { this.refreshedAt = wall; this.lowSince = 0; p.source.refresh(); }
@@ -855,9 +862,10 @@
     var buffer = Math.max(0, Number(opts.buffer) || 0);
     // A live player's queue limit (a steady one schedules its own sound, see Steady).
     opts.maxAudioLag = MAX_AUDIO_LAG;
-    // The compressed sound in hand: reading stops at buffer + 5 s (limitBuffer), and a
-    // buffer that overflows is emptied whole. 128 kbit/s is 16 KB a second; room for 30 s more.
-    if (buffer) opts.audioBufferSize = Math.max(opts.audioBufferSize || 0, (buffer + 30) * 16384);
+    // The compressed sound in hand: reading stops at buffer + 5 s, or + 25 s (limitBuffer),
+    // and a buffer that overflows is emptied whole (the sound jumped ahead). 192 kbit/s is
+    // 24 KB a second; 32 KB a second of room, for 30 s more, leaves a third spare.
+    if (buffer) opts.audioBufferSize = Math.max(opts.audioBufferSize || 0, (buffer + 30) * 32768);
     // JSMpeg's MPEG-1 decoder too (pictures up to 1800 kbit/s, ~225 KB a second).
     if (buffer) opts.videoBufferSize = Math.max(opts.videoBufferSize || 0, (buffer + 30) * 256 * 1024);
     return opts;
