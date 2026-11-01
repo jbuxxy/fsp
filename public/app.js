@@ -48,6 +48,11 @@
   }
   var CAN_FULLSCREEN = IS_TESLA || !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
   document.documentElement.classList.add(IS_TESLA ? 'is-tesla' : IS_TOUCH ? 'is-touch' : 'is-desktop');
+  // The car's screen: everything drawn a step smaller (Medium) unless picked otherwise in
+  // the account menu. The page is laid out in pixels, so it's scaled whole.
+  var SIZES = [['Small', 0.75], ['Medium', 0.85], ['Large', 1]];
+  function screenSize() { var z = Number(store('pd_size')); return SIZES.some(function (x) { return x[1] === z; }) ? z : 0.85; }
+  if (IS_TESLA) document.documentElement.style.zoom = String(screenSize());
   // Only the Tesla needs the canvas player (it pauses <video> while driving). Everything
   // else plays Plex's HLS in a regular <video>, decoded by the device's own hardware.
   // ?player=canvas forces the canvas player, for trying it on a computer.
@@ -340,6 +345,16 @@
     // Owner only (the page itself is locked to the owner too)
     if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car Check'));
     if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser Check'));
+    if (IS_TESLA) {
+      sheet.appendChild(el('div', { class: 'size-row' }, el('span', { text: 'Screen size' }), el('div', { class: 'seg' }, SIZES.map(function (x) {
+        return el('button', { class: screenSize() === x[1] ? 'on' : '', onclick: function () {
+          store('pd_size', String(x[1]));
+          document.documentElement.style.zoom = String(x[1]);
+          [].forEach.call(this.parentNode.children, function (b) { b.classList.remove('on'); });
+          this.classList.add('on');
+        } }, x[0]);
+      }))));
+    }
     // Already fullscreen in the car: nothing to offer (a page can't take the car out of it).
     if (CAN_FULLSCREEN && !(IS_TESLA && inFullscreen())) {
       var full = inFullscreen();
