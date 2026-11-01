@@ -158,11 +158,16 @@ function streamsInUse(exceptSid) {
   return n;
 }
 
-function inputArgs(src, token, offset) {
+// device: the viewer's own player (as in its progress reports), so Plex counts this read
+// as that player's stream (its bandwidth in Plex's dashboard and Tautulli), or null.
+function inputArgs(src, token, offset, device = null) {
+  const who = device ? plex.headers(null, device) : {};
+  const ascii = Object.entries(who).filter(([k, v]) => k !== 'Accept' && /^[\x20-\x7e]*$/.test(v));
   return [
     '-hide_banner', '-loglevel', 'error', '-nostdin',
     '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '10',
-    '-headers', `X-Plex-Token: ${token}\r\n`, // header, not URL, so the token isn't in `ps`
+    // header, not URL, so the token isn't in `ps`
+    '-headers', `X-Plex-Token: ${token}\r\n${ascii.map(([k, v]) => `${k}: ${v}\r\n`).join('')}`,
     '-ss', offset.toFixed(3),
     '-i', src.url,
   ];
@@ -228,7 +233,7 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   console.log(`[stream] video ${session.username} id=${id} q=${q} ${codec} from ${src.videoCodec}${src.hdr ? ' HDR' : ''} at ${offset.toFixed(1)}s (${useHw ? 'vaapi' : 'software'} decode)`);
   // A sound track picked in the player: one of this version's own.
   if (opts.audioIndex != null && src.audios.some((a) => a.id === opts.audioIndex)) src.audioIndex = opts.audioIndex;
-  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound);
+  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound, opts.device || null);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
 }
 
@@ -291,12 +296,12 @@ const soundOf = (v) => (v === '0' || v === '2' ? Number(v) : 1);
 // buffer: seconds to send at once at the start (as fast as the iGPU encodes them), then
 // real time, staying that far ahead: a car with that much in hand rides out a dead zone.
 // 0: real time from the start (a Watch Party's live stream). sound: SOUND's key, or 0.
-function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0, sound = 1) {
+function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0, sound = 1, device = null) {
   const c = codecArgs(src, q, hw, codec);
   return [
     ...c.device,
     ...(buffer > 0 ? ['-readrate', '1', '-readrate_initial_burst', String(buffer)] : ['-re']),
-    ...inputArgs(src, token, offset),
+    ...inputArgs(src, token, offset, device),
     '-map', '0:V:0', '-sn', '-dn', // capital V skips cover-art "video" streams
     ...(audio
       ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(SOUND[sound] ? ['-af', SOUND[sound]] : []),
@@ -396,7 +401,8 @@ router.get('/video', wrap(async (req, res) => {
   if (!library.isKey(req.query.id)) return res.status(400).json({ error: 'Bad id' });
   const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
   await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
-    { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null });
+    { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null,
+      device: plex.cleanDevice({ id: req.query.device, name: req.query.dname }) });
 }));
 
 // What the player needs before starting: title, duration, resume point, next episode.

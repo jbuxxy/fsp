@@ -46,6 +46,11 @@ test('ffmpeg arguments for each codec and decoder', () => {
   assert.ok(!videoArgs(src, 'tok', 0, 480, true, true, 'h264', 0, 0).includes('-af'), 'the film\'s own mix');
   assert.equal(at(hw, '-ss'), '12.500');
   assert.ok(hw.includes('X-Plex-Token: tok\r\n'), 'the token in a header, not the URL');
+  const as = videoArgs(src, 'tok', 0, 480, true, true, 'h264', 0, 1, { id: 'abcd1234', name: 'Tesla' });
+  const head = as[as.indexOf('-headers') + 1];
+  assert.ok(head.startsWith('X-Plex-Token: tok\r\n') && head.includes('X-Plex-Client-Identifier: fsp-abcd1234\r\n') && head.includes('X-Plex-Platform: Tesla\r\n'),
+    'read as the viewer\'s own player, so Plex counts its bandwidth');
+  assert.ok(!head.includes('Device-Name'), 'only plain ASCII header values ("FSP · Tesla" is not)');
 
   const sw = videoArgs({ ...src, hdr: false }, 'tok', 0, 480, false, true, 'h264');
   assert.ok(!sw.includes('-hwaccel') && sw.includes('-init_hw_device'), 'CPU decode, iGPU encode');

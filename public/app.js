@@ -1181,7 +1181,7 @@
     // Seconds of video FSP sends ahead: a car on patchy mobile data rides out a dead zone
     // that long. Less on older cars, which have less memory to spare.
     var buffer = p.bufferS = H264.carTier() === 'new' ? 60 : 20;
-    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer + '&sound=' + p.sound + (p.audio != null ? '&audio=' + p.audio : ''); };
+    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer + '&sound=' + p.sound + (p.audio != null ? '&audio=' + p.audio : '') + '&device=' + DEVICE.id + '&dname=' + DEVICE.name; };
     var url = at(v);
     p.fpsCount = 0; p.fpsAt = Date.now();
     p.noteStart = 0;
