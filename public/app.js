@@ -342,30 +342,36 @@
       if (list.length < 2) return;
       switchSlot.appendChild(el('button', { class: 'btn btn-glass', onclick: function () { profilePicker(sheet, list); } }, icon('people'), 'Switch Profile'));
     }).catch(noop);
-    // Owner only (the page itself is locked to the owner too)
-    if (me.isOwner) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car Check'));
-    if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser Check'));
+    // Display (the car): how big everything is drawn, and fullscreen while it isn't.
+    function head(text) { return el('div', { class: 'd-label m-head', text: text }); }
+    var showFull = CAN_FULLSCREEN && !(IS_TESLA && inFullscreen());
+    if (IS_TESLA || showFull) sheet.appendChild(head('Display'));
     if (IS_TESLA) {
-      sheet.appendChild(el('div', { class: 'size-row' }, el('span', { text: 'Screen size' }), el('div', { class: 'seg' }, SIZES.map(function (x) {
+      sheet.appendChild(el('div', { class: 'seg size-seg', 'aria-label': 'Screen size' }, SIZES.map(function (x) {
         return el('button', { class: screenSize() === x[1] ? 'on' : '', onclick: function () {
           store('pd_size', String(x[1]));
           document.documentElement.style.zoom = String(x[1]);
           [].forEach.call(this.parentNode.children, function (b) { b.classList.remove('on'); });
           this.classList.add('on');
         } }, x[0]);
-      }))));
+      })));
     }
-    // Already fullscreen in the car: nothing to offer (a page can't take the car out of it).
-    if (CAN_FULLSCREEN && !(IS_TESLA && inFullscreen())) {
+    if (showFull) {
       var full = inFullscreen();
       sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
         scrim.remove();
         if (full) exitFullscreen(); else goFullscreen();
       } }, icon('tv'), full ? 'Exit Fullscreen' : IS_TESLA ? 'Go Fullscreen' : 'Fullscreen'));
     }
-    sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
+    sheet.appendChild(el('button', { class: 'btn btn-glass m-out', onclick: function () {
       api('/auth/logout', { method: 'POST' }).then(function () { location.replace('/'); });
     } }, icon('logout'), 'Sign Out'));
+    // The server owner's tools, last (Car Check is locked to the owner too).
+    if (me.isOwner) {
+      sheet.appendChild(head('Admin'));
+      sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car Check'));
+      if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser Check'));
+    }
     scrim.appendChild(sheet);
     document.body.appendChild(scrim);
   }
