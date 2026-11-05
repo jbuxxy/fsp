@@ -20,7 +20,10 @@ function parseCookies(header) {
   const out = {};
   (header || '').split(';').forEach((part) => {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) return;
+    // Other sites on the same domain can leave cookies FSP never wrote; one that isn't
+    // valid %-encoding is skipped, not a failed request.
+    try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch {}
   });
   return out;
 }
