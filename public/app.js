@@ -232,7 +232,9 @@
     me = null;
     app.innerHTML = '';
     var card = el('div', { class: 'login-card' });
-    app.appendChild(el('div', { class: 'login' }, card));
+    // As CoDrive: anywhere but a phone, the code card sits beside the sign-in, shown at once.
+    var codeCard = IS_TOUCH ? null : el('div', { class: 'login-card code-card' });
+    app.appendChild(el('div', { class: 'login' + (codeCard ? ' login-split' : '') }, card, codeCard));
     card.appendChild(el('div', { class: 'logo' }, logoMark(), wordmark()));
     card.appendChild(el('div', { class: 'brand-sub', text: 'Front Seat Plex (Supervised)' }));
     card.appendChild(el('p', { text: 'Enjoy your drive. Vroom vroom 🚗' }));
@@ -242,13 +244,11 @@
     // could leave it on Plex (fullscreen, if Frunk had gone fullscreen) and fail to come
     // back. A phone signs in directly; desktops get both.
     var plexBtn = function (cls) { return el('a', { class: 'btn btn-xl ' + cls, href: '/auth/login' }, icon('play'), 'Sign in with Plex'); };
-    var codeBtn = function (cls) { return el('button', { class: 'btn btn-xl ' + cls, onclick: function () { linkFlow(card); } }, icon('phone'), 'Use a code from my phone'); };
-    if (IS_TESLA) {
-      if (!err) return linkFlow(card);
-      card.appendChild(codeBtn('btn-gold')); // after an error: say so, then a fresh code on a tap
-    } else if (IS_TOUCH) card.appendChild(plexBtn('btn-gold'));
-    else { card.appendChild(plexBtn('btn-gold')); card.appendChild(codeBtn('btn-glass')); }
+    // The car: the code beside is the way in (Plex's own sign-in is a small link there).
+    if (!IS_TESLA) card.appendChild(plexBtn('btn-gold'));
+    else card.appendChild(el('div', { class: 'waiting', text: 'Use the code with your phone: nothing to type here.' }));
     card.appendChild(el('div', { class: 'waiting', style: 'margin-top:28px', text: 'Anyone with access to this Plex server can sign in.' }));
+    if (codeCard) linkFlow(codeCard);
   }
 
   var linkSeq = 0;
@@ -259,7 +259,8 @@
     api('/auth/link', { method: 'POST' }).then(function (r) {
       if (mine !== linkSeq) return;
       card.innerHTML = '';
-      card.appendChild(el('div', { class: 'logo' }, el('div', { class: 'logo-mark' }, icon('phone'))));
+      card.appendChild(el('div', { class: 'eyebrow', text: 'No keyboard' }));
+      card.appendChild(el('h2', { class: 'code-title', text: 'Sign in with your phone' }));
       card.appendChild(el('p', { style: 'margin-bottom:6px' }, 'On your phone, go to'));
       card.appendChild(el('div', { class: 'link-url', text: 'plex.tv/link' }));
       card.appendChild(el('div', { class: 'code' }, String(r.code).split('').map(function (c) { return el('span', { text: c }); })));
@@ -267,7 +268,7 @@
       // The code signs in whichever Plex account the phone is signed in to (a phone on a
       // second Plex account got 'no access' though the car's own Plex login had it).
       card.appendChild(el('div', { class: 'code-hint', text: 'It signs in the Plex account your phone is signed in to.' }));
-      card.appendChild(el('button', { class: 'btn btn-glass', style: 'margin-top:26px', onclick: function () { showLogin(); } }, icon('back'), IS_TESLA ? 'New code' : 'Back'));
+      card.appendChild(el('button', { class: 'btn btn-glass', style: 'margin-top:26px', onclick: function () { linkFlow(card); } }, icon('restart'), 'New code'));
       // A car already signed in to Plex (plex.tv in this browser) can just use that.
       if (IS_TESLA) card.appendChild(el('div', null, el('a', { class: 'alt-signin', href: '/auth/login' }, 'Already signed in to Plex in this car? Sign in here')));
       var started = Date.now();
@@ -277,7 +278,7 @@
           api('/auth/link/status?p=' + encodeURIComponent(r.id)).then(function (s) {
             if (s.ok) return location.replace('/');
             if (s.error) return showLogin(s.error);
-            if (s.expired || Date.now() - started > 9 * 60 * 1000) return showLogin('That code expired. Grab a fresh one.');
+            if (s.expired || Date.now() - started > 9 * 60 * 1000) return linkFlow(card); // a fresh code in its place
             poll();
           }).catch(poll);
         }, 2000);
