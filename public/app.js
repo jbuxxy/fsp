@@ -51,8 +51,9 @@
   // The car's screen: everything drawn a step smaller (Medium) unless picked otherwise in
   // the account menu. The page is laid out in pixels, so it's scaled whole.
   var SIZES = [['Small', 0.75], ['Medium', 0.85], ['Large', 1]];
-  function screenSize() { var z = Number(store('pd_size')); return SIZES.some(function (x) { return x[1] === z; }) ? z : 0.85; }
-  if (IS_TESLA) document.documentElement.style.zoom = String(screenSize());
+  // How big everything is drawn. The car defaults to Medium; phones and computers to Large (their usual look).
+  function screenSize() { var z = Number(store('pd_size')); return SIZES.some(function (x) { return x[1] === z; }) ? z : IS_TESLA ? 0.85 : 1; }
+  if (screenSize() !== 1) document.documentElement.style.zoom = String(screenSize());
   // Only the Tesla needs the canvas player (it pauses <video> while driving). Everything
   // else plays Plex's HLS in a regular <video>, decoded by the device's own hardware.
   // ?player=canvas forces the canvas player, for trying it on a computer.
@@ -120,6 +121,8 @@
     eq: 'M7 18h2V6H7v12zm4 4h2V2h-2v20zm-8-8h2v-4H3v4zm12 4h2V6h-2v12zm4-8v4h2v-4h-2z',
     chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
     cc: 'M19 4H5c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z',
+    share: 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11A2.99 2.99 0 0021 5a3 3 0 10-5.91.7L8.04 9.81A2.99 2.99 0 003 12a3 3 0 005.04 2.19l7.12 4.16c-.05.21-.08.43-.08.65A2.92 2.92 0 1018 16.08z',
+    copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
     people: 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z'
   };
 
@@ -329,24 +332,71 @@
     return v;
   }
 
+  // Plex Home profiles: fetched once the app opens (plex.tv takes a moment), kept for the menu
+  var profilesCache = null, profilesP = null;
+  function loadProfiles() {
+    if (!profilesP) profilesP = api('/auth/profiles').then(function (list) { profilesCache = list; return list; }).catch(function () { profilesP = null; return []; });
+    return profilesP;
+  }
+
+  // Share the app: the phone's share sheet where there is one; elsewhere (the car, computers)
+  // a QR code to scan with a phone, and the link to copy.
+  function shareApp(sheet) {
+    var url = location.origin + '/';
+    if (navigator.share && !IS_TESLA) {
+      navigator.share({ title: 'FSP · Front Seat Plex', text: 'Why should backseaters have all the fun?', url: url }).catch(function (e) {
+        if (e && e.name !== 'AbortError') showQr();
+      });
+      return;
+    }
+    showQr();
+    function showQr() {
+      var box = el('div', { class: 'share-box' });
+      sheet.innerHTML = '';
+      sheet.appendChild(el('div', { class: 'who' }, el('b', { text: 'Share FSP' })));
+      sheet.appendChild(el('div', { class: 'sub', style: 'text-align:center', text: 'Scan with a phone camera to open it.' }));
+      sheet.appendChild(box);
+      sheet.appendChild(el('div', { class: 'share-url', text: url.replace(/^https?:\/\//, '').replace(/\/$/, '') }));
+      sheet.appendChild(el('button', { class: 'btn btn-glass', onclick: function () {
+        (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast('Link copied'); }, function () { toast("Couldn't copy here. Scan the code instead"); });
+      } }, icon('copy'), 'Copy Link'));
+      loadQr().then(function () {
+        return window.QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#090A0B', light: '#FFFFFF' } });
+      }).then(function (svg) { box.innerHTML = svg; }).catch(function () { box.remove(); });
+    }
+  }
+  var qrP = null;
+  function loadQr() {
+    if (!qrP) qrP = new Promise(function (ok, fail) {
+      var sc = document.createElement('script');
+      sc.src = '/vendor/qrcode.min.js';
+      sc.onload = ok; sc.onerror = function () { qrP = null; fail(); };
+      document.head.appendChild(sc);
+    });
+    return qrP;
+  }
+
   function openMenu() {
     var scrim = el('div', { class: 'scrim', onclick: function (e) { if (e.target === scrim) scrim.remove(); } });
     var sheet = el('div', { class: 'sheet' });
     sheet.appendChild(el('div', { class: 'who' },
       el('div', { class: 'avatar' }, me.thumb ? el('img', { src: me.thumb, alt: '' }) : initial()),
       el('div', null, el('b', { text: me.username }), el('div', { class: 'sub', text: me.isOwner ? 'Server owner' : 'Guest of ' + (me.owner || 'this server') }))));
-    // Plex Home: who's watching (only when this account's home has other profiles).
+    // Plex Home: who's watching (only when this account's home has other profiles). The list is
+    // fetched when the app opens, so the button is there with the menu instead of popping in.
     var switchSlot = el('div');
     sheet.appendChild(switchSlot);
-    api('/auth/profiles').then(function (list) {
-      if (list.length < 2) return;
+    function addSwitch(list) {
+      if (!list || list.length < 2 || switchSlot.firstChild) return;
       switchSlot.appendChild(el('button', { class: 'btn btn-glass', onclick: function () { profilePicker(sheet, list); } }, icon('people'), 'Switch Profile'));
-    }).catch(noop);
+    }
+    addSwitch(profilesCache);
+    loadProfiles().then(addSwitch);
     // Display (the car): how big everything is drawn, and fullscreen while it isn't.
     function head(text) { return el('div', { class: 'd-label m-head', text: text }); }
     var showFull = CAN_FULLSCREEN && !(IS_TESLA && inFullscreen());
-    if (IS_TESLA || showFull) sheet.appendChild(head('Display'));
-    if (IS_TESLA) {
+    sheet.appendChild(head('Display'));
+    {
       sheet.appendChild(el('div', { class: 'seg size-seg', 'aria-label': 'Screen size' }, SIZES.map(function (x) {
         return el('button', { class: screenSize() === x[1] ? 'on' : '', onclick: function () {
           store('pd_size', String(x[1]));
@@ -372,6 +422,7 @@
       sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/decode.html' }, icon('tv'), 'Car Check'));
       if (IS_TESLA) sheet.appendChild(el('a', { class: 'btn btn-glass', href: '/probe/' }, icon('bolt'), 'Browser Check'));
     }
+    sheet.appendChild(el('button', { class: 'btn btn-glass m-share', onclick: function () { shareApp(sheet); } }, icon('share'), 'Share App'));
     scrim.appendChild(sheet);
     document.body.appendChild(scrim);
   }
@@ -1758,6 +1809,7 @@
     api('/api/me').then(function (m) {
       me = m;
       renderShell();
+      loadProfiles();
       route();
     }).catch(function (e) {
       // Signed out: api() has shown the sign-in already (showing it twice started two
