@@ -160,7 +160,9 @@ In the car, open the address in the browser. The car signs in with a code you en
 | `PUBLIC_URL` | *(from the request)* | FSP's public address, if the proxy doesn't pass the right host |
 | `TRUST_PROXY` | `loopback, uniquelocal` | Which proxies' `X-Forwarded-*` headers to trust |
 | `PARTNER_SECRET` | *(empty)* | Shared secret for [Frunk](https://github.com/jbuxxy/frunk) Watch Party; empty turns the partner API off |
-| `DATA_DIR` | `/data` | Where the claim and sessions are kept (files are written 0600) |
+| `DATA_DIR` | `/data` | Where the claim and sessions are kept: a SQLite file, `fsp.db` (built into Node), with the key that seals the sessions' Plex tokens (`secret.key`) |
+| `DATABASE_URL` or `DATABASE_URL_FILE` | *(empty)* | Optional Postgres instead of the SQLite file. Sessions are still sealed with the key in `DATA_DIR` (or `FSP_SECRET_KEY_FILE`), which never goes in the database |
+| `FSP_SECRET_KEY_FILE` | *(empty)* | A file with 32 random bytes (64 hex characters) that seals the sessions' Plex tokens; without it, `DATA_DIR/secret.key` is made on first start |
 
 ## Access
 
@@ -168,7 +170,7 @@ In the car, open the address in the browser. The car signs in with a code you en
 - **Who gets in.** After that, anyone the Plex server is shared with. Access is checked against plex.tv again every day, so removing a share in Plex also removes them from FSP.
 - **What they see.** Everyone browses and streams with their own Plex access, so they only see what you share with them.
 - **Plex Home.** If your account has Plex Home profiles, **Switch profile** in the account menu changes to one (with its PIN, if it has one), and FSP then browses and keeps watch history as that profile.
-- **Reset.** Stop FSP and delete `data/state.json` to claim again, or `data/sessions.json` to sign everyone out.
+- **Reset.** Stop FSP, then delete the `state` row of the `settings` table (or, with SQLite, all of `data/fsp.db`) to claim again, or empty the `sessions` table to sign everyone out.
 
 ## In the car
 

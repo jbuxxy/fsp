@@ -40,22 +40,21 @@ function setCookie(req, res, name, value, maxAgeMs) {
 
 // ---------- sessions ----------
 
-const sessions = store.read('sessions.json', {});
-let saveTimer = null;
-function saveSessions() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => store.write('sessions.json', sessions), 500);
-}
+// Kept by store.js (in the database, sealed), under the SHA-256 of their cookie.
+const sessions = store.sessions;
+const saveSessions = store.saveSessions;
+const keyOf = store.sessionKey;
 
 function newId() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
 function getSession(sid) {
-  const s = sid && Object.prototype.hasOwnProperty.call(sessions, sid) ? sessions[sid] : null;
+  const k = sid && keyOf(sid);
+  const s = k && Object.prototype.hasOwnProperty.call(sessions, k) ? sessions[k] : null;
   if (!s) return null;
   if (s.exp < Date.now()) {
-    delete sessions[sid];
+    delete sessions[k];
     saveSessions();
     return null;
   }
@@ -97,7 +96,7 @@ async function authorize(authToken) {
   }
 
   if (st.machineId !== machineId) {
-    console.error(`[auth] claimed server ${st.machineId} but ${plex.PLEX_URL} is ${machineId}; refusing logins. Delete data/state.json to re-claim.`);
+    console.error(`[auth] claimed server ${st.machineId} but ${plex.PLEX_URL} is ${machineId}; refusing logins. Delete the database's 'state' setting (or fsp.db) to re-claim.`);
     throw new AccessError('FSP is pointed at a different Plex server than the one it was claimed for.');
   }
   if (!server || !server.accessToken) {
@@ -114,7 +113,7 @@ async function authorize(authToken) {
 async function startSession(req, res, authToken) {
   const { user, serverToken, isOwner } = await authorize(authToken);
   const sid = newId();
-  sessions[sid] = {
+  sessions[keyOf(sid)] = {
     userId: user.id,
     username: user.username || user.title,
     thumb: user.thumb || null,
@@ -127,7 +126,7 @@ async function startSession(req, res, authToken) {
   };
   saveSessions();
   setCookie(req, res, SESSION_COOKIE, sid, SESSION_TTL_MS);
-  console.log(`[auth] session for ${sessions[sid].username}${isOwner ? ' (owner)' : ''}`);
+  console.log(`[auth] session for ${user.username || user.title}${isOwner ? ' (owner)' : ''}`);
 }
 
 // Periodically confirm the user still has access (e.g. a share was removed).
@@ -144,7 +143,7 @@ function recheck(sid, s) {
       // Revoked access or a dead token ends the session; plex.tv being down does not.
       if (e instanceof AccessError || (e instanceof plex.PlexError && e.status === 401)) {
         console.log(`[auth] access revoked for ${s.username}: ${e.message}`);
-        delete sessions[sid];
+        delete sessions[keyOf(sid)];
         saveSessions();
       }
     })
@@ -326,16 +325,13 @@ router.post('/profile', express.json({ limit: '1kb' }), async (req, res) => {
 router.post('/logout', (req, res) => {
   const found = sessionFromReq(req);
   if (found) {
-    delete sessions[found.sid];
+    delete sessions[keyOf(found.sid)];
     saveSessions();
   }
   res.clearCookie(SESSION_COOKIE, { path: '/' });
   res.json({ ok: true });
 });
 
-function flush() {
-  clearTimeout(saveTimer);
-  store.write('sessions.json', sessions);
-}
+const flush = () => store.flush();
 
 module.exports = { router, requireAuth, sessionFromReq, sameOrigin, flush, authorize };

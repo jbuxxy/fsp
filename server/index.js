@@ -194,7 +194,16 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
 
 // Streams wait for the iGPU check (a second or so), so the first car isn't told MPEG-1.
 const probed = stream.probe();
-const server = app.listen(PORT, HOST, async () => {
+let server = null;
+// The claim and sessions are read in from the database before anything is served.
+store.init().then((kind) => {
+  console.log(`Storage: ${kind === 'postgres' ? 'Postgres' : `SQLite (${path.join(store.DATA_DIR, 'fsp.db')})`}`);
+  server = app.listen(PORT, HOST, onListening);
+}).catch((e) => {
+  console.error(`Couldn't open the database: ${e.message}`);
+  process.exit(1);
+});
+async function onListening() {
   await probed;
   console.log(`FSP listening on http://${HOST}:${server.address().port} (Plex at ${plex.PLEX_URL})`);
   try {
@@ -205,14 +214,14 @@ const server = app.listen(PORT, HOST, async () => {
   if (store.state.owner) console.log(`Claimed by ${store.state.owner.username}`);
   else console.log('Unclaimed: the Plex server owner\'s first sign-in will claim FSP.');
   console.log(`Frunk Watch Party partner API: ${partner.enabled() ? 'on' : 'off (no PARTNER_SECRET)'}`);
-});
+}
 
 function shutdown() {
   broadcast.endAll();
   hls.stopAll();
   stream.killAll();
-  auth.flush();
-  server.close(() => process.exit(0));
+  // Sessions still to be written go out first.
+  Promise.resolve(auth.flush()).catch(() => {}).finally(() => (server ? server.close(() => process.exit(0)) : process.exit(0)));
   setTimeout(() => process.exit(0), 2000).unref();
 }
 process.on('SIGTERM', shutdown);
