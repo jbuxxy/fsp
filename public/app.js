@@ -101,6 +101,10 @@
 
   var ICONS = {
     play: 'M8 5v14l11-7z',
+    fs: 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z',
+    fsExit: 'M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z',
+    pip: 'M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z',
+    volOff: 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z',
     pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
     back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
     close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
@@ -983,6 +987,42 @@
     }).catch(function (e) { if (P === p) message(p, "Couldn't open this title", 'Back', goBack, e.message); });
   }
 
+  // The sound: the volume, or none while muted.
+  function applySound(p) {
+    var u = p.ui;
+    if (p.jsm) p.jsm.volume = p.muted ? 0 : vol;
+    if (u.video) { u.video.volume = vol; u.video.muted = !!p.muted; }
+    if (u.muteBtn) {
+      u.muteBtn.replaceChildren(icon(p.muted || vol === 0 ? 'volOff' : 'vol'));
+      u.muteBtn.setAttribute('aria-label', p.muted ? 'Sound On' : 'Mute');
+    }
+  }
+  function canPip(p) {
+    if (!p.native) return false;
+    var v = document.createElement('video');
+    return !!(document.pictureInPictureEnabled || (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')));
+  }
+  function enterPip(p) {
+    var v = p.ui.video;
+    if (!v) return;
+    if (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')) return v.webkitSetPresentationMode('picture-in-picture');
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(function () {});
+    else if (v.requestPictureInPicture) v.requestPictureInPicture().catch(function () {});
+  }
+  // Fullscreen from the player: the whole page where the browser allows it, else (an iPhone)
+  // the phone's own player, which goes picture in picture by itself when swiped away.
+  function playerFullscreen(p) {
+    if (inFullscreen()) return exitFullscreen();
+    if (document.fullscreenEnabled || document.webkitFullscreenEnabled) return goFullscreen();
+    var v = p.ui.video;
+    if (v && v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+  }
+  function fsChanged() {
+    if (P && P.ui && P.ui.fsBtn) P.ui.fsBtn.replaceChildren(icon(inFullscreen() ? 'fsExit' : 'fs'));
+  }
+  document.addEventListener('fullscreenchange', fsChanged);
+  document.addEventListener('webkitfullscreenchange', fsChanged);
+
   function buildPlayer(p) {
     var u = p.ui;
     u.still = el('div', { id: 'still' });
@@ -1018,15 +1058,22 @@
     var volIn = el('input', { type: 'range', min: 0, max: 100, value: Math.round(vol * 100), 'aria-label': 'Volume' });
     volIn.addEventListener('input', function () {
       vol = volIn.value / 100; store('pd_vol', vol);
-      if (p.jsm) p.jsm.volume = vol;
-      if (u.video) u.video.volume = vol;
+      p.muted = false;
+      applySound(p);
     });
+    // Sound on or off, at the bottom right (a phone too: iOS ignores a video's volume, not its mute)
+    u.muteBtn = el('button', { class: 'icon-btn', 'aria-label': 'Mute', onclick: function (e) { e.stopPropagation(); p.muted = !p.muted; applySound(p); } }, icon('vol'));
+    // At the top right: picture in picture (a video in its own window, which stays up when FSP
+    // is put away; not the car's canvas), and fullscreen (a phone, a computer; the car's comes
+    // from the menu, as it goes by way of youtube.com and would stop the title).
+    u.pipBtn = canPip(p) ? el('button', { class: 'icon-btn', 'aria-label': 'Picture in Picture', onclick: function (e) { e.stopPropagation(); enterPip(p); } }, icon('pip')) : null;
+    u.fsBtn = !IS_TESLA && (CAN_FULLSCREEN || (p.native && IS_TOUCH)) ? el('button', { class: 'icon-btn', 'aria-label': 'Fullscreen', onclick: function (e) { e.stopPropagation(); playerFullscreen(p); } }, icon(inFullscreen() ? 'fsExit' : 'fs')) : null;
 
     u.ui = el('div', { class: 'p-ui' },
       el('div', { class: 'p-top' },
         el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: goBack }, icon('back')),
         el('div', { class: 'p-title' }, u.title, u.sub),
-        u.fps),
+        u.fps, u.pipBtn, u.fsBtn),
       el('div', { class: 'p-mid' },
         el('button', { class: 'icon-btn skip', 'aria-label': 'Back 15 seconds', onclick: function () { skip(p, -15); } }, icon('rew'), el('small', { text: '15' })),
         u.playBtn,
@@ -1039,7 +1086,7 @@
           el('div', { class: 'grow' }),
           u.soundBtn,
           u.tracks,
-          IS_TOUCH ? null : el('div', { class: 'vol' }, icon('vol'), volIn))));  // iOS ignores audio.volume
+          el('div', { class: 'vol' }, u.muteBtn, IS_TOUCH ? null : volIn))));  // iOS ignores audio.volume
     // A tap anywhere but a control shows or hides the controls. The tap that just showed
     // them (on press, below) doesn't hide them again on its click.
     u.ui.addEventListener('click', function (e) {
@@ -1278,7 +1325,7 @@
       }
     };
     p.jsm = p.codec === 'h264' ? H264.createPlayer(url, opts) : H264.limitBuffer(new JSMpeg.Player(url, H264.soundOptions(opts)), buffer);
-    p.jsm.volume = vol;
+    applySound(p);
   }
 
   // The stream was refused (too many watching) or broke off (the network, a restart).
