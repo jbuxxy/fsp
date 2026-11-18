@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const plex = require('./plextv');
 const library = require('./library');
 const auth = require('./auth');
+const loudness = require('./loudness');
 
 // The stream budget, in H.264 canvas streams (~0.06 core each: decode and encode both on
 // the iGPU). An MPEG-1 stream (the fallback for cars that can't decode H.264) costs about
@@ -233,6 +234,12 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   console.log(`[stream] video ${session.username} id=${id} q=${q} ${codec} from ${src.videoCodec}${src.hdr ? ' HDR' : ''} at ${offset.toFixed(1)}s (${useHw ? 'vaapi' : 'software'} decode)`);
   // A sound track picked in the player: one of this version's own.
   if (opts.audioIndex != null && src.audios.some((a) => a.id === opts.audioIndex)) src.audioIndex = opts.audioIndex;
+  // Its level for Boost and Night: measured once (in the background the first time).
+  if (opts.audio) {
+    src.gain = await loudness.gainFor(src).catch(() => null);
+    if (src.gain == null) void loudness.ensure(src, session.serverToken);
+    if (!sink.open()) return release(sid, null);
+  }
   const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound, opts.device || null);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
 }
@@ -280,17 +287,25 @@ function codecArgs(src, q, hw, codec) {
 
 // Sound a car hears over road noise: films are mixed for cinemas (wide dynamics, quiet
 // dialogue), and folding 5.1 to stereo turns the centre (the dialogue) down 3 dB more.
-// Folded with the centre at full level and the surrounds lower, then a compressor lifts
-// quiet passages and a limiter keeps the peaks clean. On an action film's 5.1 track:
-// quiet passages +8 dB, loud ones +1.6, true peak -1.3 dBFS. No lookahead to speak of
-// (5 ms), so it doesn't delay the start the way loudnorm or dynaudnorm would.
-// Night: quiet passages where Boost puts them, the loud ones ~4 dB under Boost's (LRA
-// 5.8 LU against 9.2), for quiet passengers. sound: 0 the film's own mix, 1 boost, 2 night.
-const FOLD = 'aresample=ochl=stereo:clev=1:slev=0.5';
+// Folded with the centre at full level and the surrounds lower, then each title is brought
+// to the same level (loudness.js measures it: a gain before the compressor), a compressor
+// lifts quiet passages and a limiter keeps the peaks clean. Boost comes out near -14 LUFS,
+// the level of the car's own music, whatever the film's own mix (The Batman, Top Gun and
+// Toy Story within about 1.5 LU of it), true peak about -1 dBFS. No lookahead to
+// speak of (5 ms), so it doesn't delay the start the way loudnorm or dynaudnorm would.
+// Night: quiet passages near Boost's, the loud ones tamed, for quiet passengers.
+// sound: 0 the film's own mix (no gain), 1 boost, 2 night.
+const FOLD = loudness.FOLD;
 const SOUND = {
-  1: `${FOLD},acompressor=threshold=-28dB:ratio=3:attack=20:release=300:makeup=4,alimiter=limit=0.8:level=disabled`,
-  2: `${FOLD},acompressor=threshold=-34dB:ratio=5:attack=10:release=250:makeup=6,alimiter=limit=0.8:level=disabled`,
+  1: 'acompressor=threshold=-30dB:ratio=3:attack=20:release=300:makeup=6.5,alimiter=limit=0.8:attack=5:release=80:level=disabled',
+  2: 'acompressor=threshold=-36dB:ratio=6:attack=10:release=250:makeup=10,alimiter=limit=0.8:attack=5:release=80:level=disabled',
 };
+// A title not measured yet: the gain a typical film needs (its median moment about -27).
+const UNMEASURED_GAIN = 0;
+function soundFilter(sound, gain) {
+  if (!SOUND[sound]) return null;
+  return `${FOLD},volume=${gain == null ? UNMEASURED_GAIN : gain}dB,${SOUND[sound]}`;
+}
 const soundOf = (v) => (v === '0' || v === '2' ? Number(v) : 1);
 
 // buffer: seconds to send at once at the start (as fast as the iGPU encodes them), then
@@ -304,7 +319,7 @@ function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', bu
     ...inputArgs(src, token, offset, device),
     '-map', '0:V:0', '-sn', '-dn', // capital V skips cover-art "video" streams
     ...(audio
-      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(SOUND[sound] ? ['-af', SOUND[sound]] : []),
+      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(SOUND[sound] ? ['-af', soundFilter(sound, src.gain)] : []),
         '-c:a', 'mp2', '-b:a', '192k', '-ar', '44100', '-ac', '2']
       : ['-an']),
     // Frames are dropped to the output rate first, so nothing after works on extras.
@@ -413,9 +428,13 @@ router.get('/play/:id', wrap(async (req, res) => {
   const busy = streamsInUse(req.sid) >= MAX_STREAMS;
   let next = null;
   try { next = await library.nextEpisode(req.session.serverToken, m); } catch (e) { /* optional */ }
+  // Its sound's level, measured from now (in the background) if it hasn't been.
+  const leveled = await loudness.done(src).catch(() => true);
+  if (!leveled) void loudness.ensure(src, req.session.serverToken);
   res.json({
     ...library.slim(m),
     duration: src.duration,
+    leveled,
     fps: src.fps,
     codecs: canvasCodecs,
     busy,
@@ -427,6 +446,19 @@ router.get('/play/:id', wrap(async (req, res) => {
       .map((k) => ({ type: k.type, start: k.startTimeOffset, end: k.endTimeOffset })),
     preview: src.previews ? `/library/parts/${src.partId}/indexes/sd/` : null,
   });
+}));
+
+// Whether a sound track's level is measured yet: /api/leveled/:id?audio= -> { leveled }.
+// The player asks while it plays a title measured for the first time, and restarts the
+// stream (where it is) once, to play it at its level.
+router.get('/leveled/:id', wrap(async (req, res) => {
+  if (!library.isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
+  const src = await resolve(req.session, req.params.id, qualityOf(req.query.q));
+  const audio = /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null;
+  if (audio != null && src.audios.some((a) => a.id === audio)) src.audioIndex = audio;
+  const leveled = await loudness.done(src).catch(() => true);
+  if (!leveled) void loudness.ensure(src, req.session.serverToken);
+  res.json({ leveled });
 }));
 
 // A text subtitle track as cues, [{ s, e, t }] (seconds, text): from its own file next to

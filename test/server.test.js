@@ -329,8 +329,8 @@ test('the sound: boost by default, night, the film\'s mix; a sound track picked 
     return streams(srv).at(-1);
   };
   const af = (a) => (a.includes('-af') ? a[a.indexOf('-af') + 1] : null);
-  assert.match(af(await run('')), /makeup=4/);
-  assert.match(af(await run('&sound=2')), /makeup=6/);
+  assert.match(af(await run('')), /,volume=0dB,acompressor=threshold=-30dB:ratio=3:.*makeup=6\.5/, 'not measured yet: a typical film\'s gain');
+  assert.match(af(await run('&sound=2')), /ratio=6:.*makeup=10/);
   assert.equal(af(await run('&sound=0')), null);
   const maps = (a) => a.filter((x, i) => a[i - 1] === '-map');
   assert.deepEqual(maps(await run('&audio=3')), ['0:V:0', '0:3']);

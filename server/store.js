@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires bigint NOT NULL,
   sealed text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS loudness (
+  key text PRIMARY KEY,
+  lufs double precision,
+  at bigint NOT NULL
+);
 `;
 
 // ---------- small JSON files (aliases, reports) ----------
@@ -180,5 +185,6 @@ module.exports = {
   DATA_DIR, REPORTS_DIR, read, write, init, flush,
   state, saveState, sessions, sessionKey, saveSessions,
   saveReport,
+  db: () => db,
   get kind() { return db?.kind; },
 };

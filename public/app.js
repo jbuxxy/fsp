@@ -966,6 +966,7 @@
     api('/api/play/' + id + '?q=' + p.q).then(function (info) {
       if (P !== p) return;
       p.info = info;
+      p.leveled = info.leveled !== false;
       var isEp = info.type === 'episode';
       p.ui.title.textContent = isEp ? info.grandparentTitle : info.title;
       p.ui.sub.textContent = isEp ? epCode(info) + ' — ' + info.title : (info.year || '');
@@ -1244,6 +1245,23 @@
 
   // The sound comes inside the video stream (one ffmpeg on the server, kept in step by
   // JSMpeg), whichever codec the car plays.
+  // A title whose sound hasn't been measured yet (server/loudness.js, a few minutes the
+  // first time): asked again every 20 s while it plays; once it's in, the stream starts
+  // again where it is, at the title's own level. Once per title and sound track.
+  function watchLevel(p) {
+    if (p.native || p.leveled || p.levelTimer) return;
+    p.levelTimer = setTimeout(function () {
+      p.levelTimer = null;
+      if (P !== p || p.leveled) return;
+      api('/api/leveled/' + p.id + '?q=' + p.q + (p.audio != null ? '&audio=' + p.audio : '')).then(function (r) {
+        if (P !== p) return;
+        if (!r.leveled) return watchLevel(p);
+        p.leveled = true;
+        if (p.playing && !p.ended && p.sound !== 0 && p.jsm) start(p, position(p));
+      }).catch(function () { if (P === p) watchLevel(p); });
+    }, 20000);
+  }
+
   function start(p, sec) {
     if (p.native) return nStart(p, sec);
     stopStreams(p, true);
@@ -1255,6 +1273,7 @@
     buffering(p, true);
     showUI(p);
     openVideo(p, sec);
+    watchLevel(p);
     keepAwake(true); // here too: usually from a tap, which some browsers want for it
     // Sound needs a tap when the browser hasn't let this page play any yet.
     var jsm = p.jsm;
@@ -1456,7 +1475,7 @@
     var audios = p.info.audios || [];
     var cur = p.audio != null ? p.audio : (audios.filter(function (a) { return a.selected; })[0] || {}).id;
     var tracks = !p.native && audios.length > 1 ? el('div', null, audios.map(function (a) {
-      return choice(a.title, a.id === cur, function () { p.audio = a.id; autoSub(p); if (p.playing) start(p, position(p)); });
+      return choice(a.title, a.id === cur, function () { p.audio = a.id; p.leveled = false; autoSub(p); if (p.playing) start(p, position(p)); });
     })) : null;
     // English first (then the sound track's own language), the rest in Plex's order.
     var aLang = (audios.filter(function (a) { return a.id === cur; })[0] || {}).lang;
@@ -1709,7 +1728,7 @@
     if (!p) return;
     P = null;
     var pos = position(p);
-    clearInterval(p.tick); clearTimeout(p.uiTimer); clearTimeout(p.seekTimer); clearInterval(p.nextTimer);
+    clearInterval(p.tick); clearTimeout(p.uiTimer); clearTimeout(p.seekTimer); clearTimeout(p.levelTimer); clearInterval(p.nextTimer);
     keepAwake(false);
     document.removeEventListener('keydown', p.keys);
     stopStreams(p, false);

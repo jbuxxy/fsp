@@ -123,3 +123,13 @@ test('an MPEG-1 party stream starts a new car on the next packet boundary', () =
   assert.ok(sent.equals(all.subarray(6 * TS)), 'from the first whole packet after it arrived');
   b.sink.end();
 });
+
+test('loudness: each title brought to the same level before Boost and Night', () => {
+  const { gainOf, medianOf } = require('../server/loudness')._test;
+  assert.equal(gainOf(-34.3), 7.3, 'a quiet mix raised');
+  assert.equal(gainOf(-21.6), -5.4, 'a loud one lowered');
+  assert.equal(gainOf(-60), 15, 'never more than 15 dB up');
+  assert.equal(medianOf([...Array(700).keys()].map((i) => -40 + i / 100)), -36.5, 'the typical moment');
+  assert.equal(medianOf([-20, -21]), null, 'too little sound to say');
+  assert.equal(gainOf(null), null, 'not measured');
+});
