@@ -1,4 +1,5 @@
 // Thin wrappers around plex.tv (accounts, PINs, resources) and the local Plex Media Server.
+const net = require('net');
 const store = require('./store');
 
 const PRODUCT = 'Front Seat Plex'; // what plex.tv and Plex/Tautulli show (FSP)
@@ -10,9 +11,17 @@ const TIMEOUT_MS = 15000;
 // "FSP · iPhone", ...): device = { id, name } from the browser, checked here. Without
 // one, FSP itself (sign-in, library reads).
 const DEVICES = { Tesla: 'Tesla', iPhone: 'iOS', iPad: 'iOS', Android: 'Android', Mac: 'macOS', Windows: 'Windows', Linux: 'Linux', Browser: 'Web' };
-function cleanDevice(d) {
+// ip: the viewer's own address (req.ip), so Plex and Tautulli show it for this player
+// rather than FSP's 127.0.0.1. Plex takes it from X-Forwarded-For on a loopback request.
+function cleanDevice(d, ip = null) {
   if (!d || !/^[a-z0-9]{8,32}$/.test(String(d.id || '')) || !DEVICES[d.name]) return null;
-  return { id: String(d.id), name: d.name };
+  return { id: String(d.id), name: d.name, ip: viewerIp(ip) };
+}
+
+// A real address to forward, or null (none, or loopback: nothing to tell Plex).
+function viewerIp(ip) {
+  const a = String(ip || '').replace(/^::ffff:/i, '');
+  return net.isIP(a) && !/^127\./.test(a) && a !== '::1' ? a : null;
 }
 
 function headers(token, device) {
@@ -25,6 +34,7 @@ function headers(token, device) {
     'X-Plex-Device': device ? device.name : 'Server',
     'X-Plex-Device-Name': device ? `FSP · ${device.name}` : 'FSP',
   };
+  if (device && device.ip) h['X-Forwarded-For'] = device.ip;
   if (token) h['X-Plex-Token'] = token;
   return h;
 }

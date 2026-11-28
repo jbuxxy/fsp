@@ -159,11 +159,41 @@ function streamsInUse(exceptSid) {
   return n;
 }
 
-// device: the viewer's own player (as in its progress reports), so Plex counts this read
-// as that player's stream (its bandwidth in Plex's dashboard and Tautulli), or null.
+// Plex measures a file read (and puts its bandwidth on the player's session) only when the
+// read isn't from loopback: with the viewer's address forwarded it makes a direct-play
+// decision for the read first, which needs a profile allowing any file as it is.
+const DIRECT_PLAY_PROFILE = 'add-direct-play-profile(type=videoProfile&protocol=http&container=mkv,mp4,mov,m4v,webm,ts,avi&videoCodec=*&audioCodec=*&subtitleCodec=*)';
+
+// The headers for reading the file as the viewer's own player (as in its progress reports),
+// so Plex and Tautulli show its address and bandwidth. device: null reads as FSP itself.
+function readHeaders(device) {
+  const h = device ? plex.headers(null, device) : {};
+  delete h.Accept;
+  if (device && device.ip) h['X-Plex-Client-Profile-Extra'] = DIRECT_PLAY_PROFILE;
+  return h;
+}
+
+// Plex can still refuse a forwarded read: over its remote limit (WanPerStreamMaxUploadRate)
+// for a viewer outside the house, though FSP sends the car far less. The file is then
+// read as before, from loopback, and Plex shows 127.0.0.1 and no bandwidth for it.
+async function forwardable(src, token, device) {
+  if (!device || !device.ip) return device;
+  try {
+    const r = await fetch(src.url, {
+      headers: { ...readHeaders(device), 'X-Plex-Token': token, Range: 'bytes=0-0' },
+      signal: AbortSignal.timeout(5000),
+    });
+    await r.arrayBuffer().catch(() => {});
+    if (r.ok) return device;
+    console.log(`[stream] Plex refused the read as ${device.ip} (${r.status}, likely its remote limit): reading from 127.0.0.1`);
+  } catch (e) {
+    console.log(`[stream] read check as ${device.ip} failed (${e.message}): reading from 127.0.0.1`);
+  }
+  return { ...device, ip: null };
+}
+
 function inputArgs(src, token, offset, device = null) {
-  const who = device ? plex.headers(null, device) : {};
-  const ascii = Object.entries(who).filter(([k, v]) => k !== 'Accept' && /^[\x20-\x7e]*$/.test(v));
+  const ascii = Object.entries(readHeaders(device)).filter(([, v]) => /^[\x20-\x7e]*$/.test(v));
   return [
     '-hide_banner', '-loglevel', 'error', '-nostdin',
     '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '10',
@@ -240,7 +270,9 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
     if (src.gain == null) void loudness.ensure(src, session.serverToken);
     if (!sink.open()) return release(sid, null);
   }
-  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound, opts.device || null);
+  const device = await forwardable(src, session.serverToken, opts.device || null);
+  if (!sink.open()) return release(sid, null);
+  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound, device);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
 }
 
@@ -417,7 +449,7 @@ router.get('/video', wrap(async (req, res) => {
   const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
   await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
     { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null,
-      device: plex.cleanDevice({ id: req.query.device, name: req.query.dname }) });
+      device: plex.cleanDevice({ id: req.query.device, name: req.query.dname }, req.ip) });
 }));
 
 // What the player needs before starting: title, duration, resume point, next episode.
@@ -514,7 +546,7 @@ function parseSrt(text) {
 // Client reports position so Plex's Continue Watching / watched state stay correct.
 router.post('/progress', express.json({ limit: '4kb' }), wrap(async (req, res) => {
   const { id, state } = req.body || {};
-  const device = plex.cleanDevice(req.body && req.body.device); // reports as this viewer's own player
+  const device = plex.cleanDevice(req.body && req.body.device, req.ip); // reports as this viewer's own player
   const time = Math.round(Number(req.body && req.body.time) || 0);
   const duration = Math.round(Number(req.body && req.body.duration) || 0);
   if (!library.isKey(id) || !['playing', 'paused', 'stopped'].includes(state)) {
@@ -553,5 +585,5 @@ function killAll() {
 module.exports = {
   router, killAll, nowPlaying, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
   canvasCodecs: () => canvasCodecs,
-  _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse, parseSrt },
+  _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse, parseSrt, forwardable },
 };

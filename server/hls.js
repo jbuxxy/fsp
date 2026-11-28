@@ -120,7 +120,7 @@ router.post('/hls/start', express.json({ limit: '2kb' }), wrap(async (req, res) 
   if (!library.isKey(id)) return res.status(400).json({ error: 'Bad id' });
   const q = QUALITY[req.body.q] ? String(req.body.q) : 'orig';
   const remote = isRemote(req);
-  const r = await startSession(req.sid, req.session.serverToken, id, q, remote, plex.cleanDevice(req.body.device));
+  const r = await startSession(req.sid, req.session.serverToken, id, q, remote, plex.cleanDevice(req.body.device, req.ip));
   console.log(`[hls] ${req.session.username} id=${id} q=${q} ${remote ? `remote (≤${r.maxKbps} kbps)` : 'lan'}`);
   res.json({ src: `/api/hls/${r.hid}/${r.entry}`, duration: r.duration });
 }));

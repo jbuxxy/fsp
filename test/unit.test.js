@@ -51,6 +51,11 @@ test('ffmpeg arguments for each codec and decoder', () => {
   assert.ok(head.startsWith('X-Plex-Token: tok\r\n') && head.includes('X-Plex-Client-Identifier: fsp-abcd1234\r\n') && head.includes('X-Plex-Platform: Tesla\r\n'),
     'read as the viewer\'s own player, so Plex counts its bandwidth');
   assert.ok(!head.includes('Device-Name'), 'only plain ASCII header values ("FSP · Tesla" is not)');
+  assert.ok(!head.includes('X-Forwarded-For') && !head.includes('Profile-Extra'), 'no address known: read from loopback, as before');
+  const far = videoArgs(src, 'tok', 0, 480, true, true, 'h264', 0, 1, { id: 'abcd1234', name: 'Tesla', ip: '203.0.113.7' });
+  const farHead = far[far.indexOf('-headers') + 1];
+  assert.ok(farHead.includes('X-Forwarded-For: 203.0.113.7\r\n'), 'Plex shows the car\'s own address');
+  assert.ok(farHead.includes('X-Plex-Client-Profile-Extra: add-direct-play-profile('), 'a profile, so Plex lets the forwarded read through');
 
   const sw = videoArgs({ ...src, hdr: false }, 'tok', 0, 480, false, true, 'h264');
   assert.ok(!sw.includes('-hwaccel') && sw.includes('-init_hw_device'), 'CPU decode, iGPU encode');
@@ -132,4 +137,37 @@ test('loudness: each title brought to the same level before Boost and Night', ()
   assert.equal(medianOf([...Array(700).keys()].map((i) => -40 + i / 100)), -36.5, 'the typical moment');
   assert.equal(medianOf([-20, -21]), null, 'too little sound to say');
   assert.equal(gainOf(null), null, 'not measured');
+});
+
+test('the viewer\'s address: forwarded to Plex when real, never loopback', () => {
+  const plex = require('../server/plextv');
+  assert.equal(plex.cleanDevice({ id: 'abcd1234', name: 'Tesla' }, '::ffff:203.0.113.7').ip, '203.0.113.7');
+  assert.equal(plex.cleanDevice({ id: 'abcd1234', name: 'Tesla' }, '192.168.0.40').ip, '192.168.0.40', 'a LAN address: Plex shows the car as lan');
+  for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.1', 'nonsense', undefined]) {
+    assert.equal(plex.cleanDevice({ id: 'abcd1234', name: 'Tesla' }, ip).ip, null, String(ip));
+  }
+  assert.equal(plex.headers('t', { id: 'abcd1234', name: 'Tesla', ip: '203.0.113.7' })['X-Forwarded-For'], '203.0.113.7');
+  assert.ok(!('X-Forwarded-For' in plex.headers('t', null)), 'FSP\'s own requests stay its own');
+});
+
+test('a read Plex refuses with the address forwarded falls back to loopback', async () => {
+  const http = require('http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push(req.headers);
+    res.writeHead(req.url.startsWith('/big') ? 500 : 206).end('x');
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const at = `http://127.0.0.1:${server.address().port}`;
+  const dev = { id: 'abcd1234', name: 'Tesla', ip: '203.0.113.7' };
+  try {
+    assert.equal(await stream._test.forwardable({ url: `${at}/small` }, 'tok', dev), dev, 'Plex takes it: forwarded');
+    assert.equal(seen[0]['x-forwarded-for'], '203.0.113.7');
+    assert.equal(seen[0].range, 'bytes=0-0', 'checked with one byte');
+    assert.equal((await stream._test.forwardable({ url: `${at}/big` }, 'tok', dev)).ip, null, 'over Plex\'s remote limit: loopback');
+    assert.equal(await stream._test.forwardable({ url: `${at}/small` }, 'tok', null), null, 'no player: nothing to check');
+    assert.equal(seen.length, 2);
+  } finally {
+    server.close();
+  }
 });
