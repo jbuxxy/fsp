@@ -71,13 +71,19 @@ function sessionFromReq(req) {
 
 class AccessError extends Error {}
 
+// A Plex Media Server in plex.tv's resource list. plex.tv sometimes lists a server's
+// 'provides' without 'server' (seen as just 'sync'), so the product name counts too.
+function isPlexServer(r) {
+  return r.product === 'Plex Media Server' || String(r.provides || '').split(',').includes('server');
+}
+
 // Given a plex.tv auth token, decide whether this user may use FSP.
 // Returns { user, serverToken, isOwner } or throws AccessError with a user-facing message.
 async function authorize(authToken) {
   const [user, machineId] = await Promise.all([plex.getUser(authToken), plex.serverIdentity()]);
   const resources = await plex.getResources(authToken);
   const server = (resources || []).find(
-    (r) => r.clientIdentifier === machineId && String(r.provides || '').split(',').includes('server')
+    (r) => r.clientIdentifier === machineId && isPlexServer(r)
   );
 
   const st = store.state;
@@ -334,4 +340,4 @@ router.post('/logout', (req, res) => {
 
 const flush = () => store.flush();
 
-module.exports = { router, requireAuth, sessionFromReq, sameOrigin, flush, authorize };
+module.exports = { router, requireAuth, sessionFromReq, sameOrigin, flush, authorize, isPlexServer };

@@ -171,3 +171,12 @@ test('a read Plex refuses with the address forwarded falls back to loopback', as
     server.close();
   }
 });
+
+test('a Plex server counts even when plex.tv leaves "server" out of what it provides', () => {
+  const { isPlexServer } = require('../server/auth');
+  assert.equal(isPlexServer({ product: 'Plex Media Server', provides: 'sync' }), true);
+  assert.equal(isPlexServer({ product: 'Plex Media Server', provides: 'server' }), true);
+  assert.equal(isPlexServer({ provides: 'server,client' }), true);
+  assert.equal(isPlexServer({ product: 'Plexamp', provides: 'client,player,pubsub-player' }), false);
+  assert.equal(isPlexServer({ product: 'Plex for Roku', provides: 'player,pubsub-player' }), false);
+});
