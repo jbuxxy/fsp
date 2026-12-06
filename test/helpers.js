@@ -29,7 +29,9 @@ function media(height, codec = 'h264') {
 }
 const ITEMS = {
   10: { ratingKey: '10', type: 'movie', title: 'Arrival', guid: 'plex://movie/a', librarySectionID: 1, duration: 6000000, Media: media(1080) },
-  11: { ratingKey: '11', type: 'movie', title: 'Brave', guid: 'plex://movie/b', librarySectionID: 1, duration: 5000000, Media: media(720) },
+  90: { ratingKey: '90', type: 'clip', title: 'Studio Logo', duration: 8000, Media: media(1080) },
+  11: { ratingKey: '11', type: 'movie', title: 'Brave', guid: 'plex://movie/b', librarySectionID: 1, duration: 5000000, Media: media(720),
+    Marker: [{ type: 'credits', startTimeOffset: 4700000, endTimeOffset: 4800000 }, { type: 'credits', startTimeOffset: 4900000, endTimeOffset: 5000000, final: true }] },
   20: { ratingKey: '20', type: 'movie', title: 'Arrival', guid: 'plex://movie/a', librarySectionID: 2, duration: 6000000, Media: media(2160, 'hevc') },
   30: { ratingKey: '30', type: 'show', title: 'Bluey', guid: 'plex://show/s', librarySectionID: 3 },
   31: { ratingKey: '31', type: 'season', title: 'Season 1', index: 1, parentRatingKey: '30' },
@@ -102,6 +104,14 @@ async function fakePlex() {
     }
     if ((m = /^\/library\/metadata\/(\d+)\/children$/.exec(pathname))) return list(CHILDREN[m[1]] || []);
     if ((m = /^\/library\/metadata\/(\d+)$/.exec(pathname))) return ITEMS[m[1]] ? list([m[1]]) : res.writeHead(404).end();
+    // A play queue with the preroll in front (Plex's Extras setting), for a movie
+    if (pathname === '/playQueues' && req.method === 'POST') {
+      const id = /\/library\/metadata\/(\d+)$/.exec(searchParams.get('uri') || '');
+      const movie = id && ITEMS[id[1]];
+      if (!movie) return res.writeHead(400).end();
+      if (searchParams.get('extrasPrefixCount') !== '0') return res.writeHead(400).end(); // no trailers asked for
+      return json({ MediaContainer: { Metadata: movie.type === 'movie' ? [ITEMS[90], movie] : [movie] } });
+    }
     if (pathname === '/library/all') return list(Object.keys(ITEMS).filter((id) => ITEMS[id].guid === searchParams.get('guid')));
     if (pathname === '/:/timeline' || pathname === '/:/scrobble') return res.writeHead(200).end();
     res.writeHead(404).end();

@@ -963,7 +963,7 @@
       audio: null, subs: null, sub: null // a sound track picked here; subtitles: cues, track
     };
     buildPlayer(p);
-    api('/api/play/' + id + '?q=' + p.q).then(function (info) {
+    api('/api/play/' + id + '?q=' + p.q + ((t || 0) < 10 ? '&pre=1' : '')).then(function (info) {
       if (P !== p) return;
       p.info = info;
       p.leveled = info.leveled !== false;
@@ -975,7 +975,7 @@
       autoSub(p);
       var art = thumb(info.art || info.thumb, 1280, 720);
       if (art) p.ui.still.style.backgroundImage = 'url("' + art + '")';
-      if (p.native) return start(p, p.offset);
+      if (p.native) return begin(p);
       H264.choose(info.codecs, { q: p.q }).then(function (c) {
         if (P !== p) return;
         p.codec = c.codec; p.q = c.q; p.backend = c.backend;
@@ -983,9 +983,35 @@
         if (force && force[1] === 'off') { p.codec = 'mpeg1'; p.q = Math.min(p.q, H264.maxQ('mpeg1')); }
         else if (force && p.codec === 'h264') p.backend = force[1];
         markQuality(p);
-        start(p, p.offset);
+        begin(p);
       });
-    }).catch(function (e) { if (P === p) message(p, "Couldn't open this title", 'Back', goBack, e.message); });
+    }).catch(function (e) { if (P === p) message(p, "Couldn't Open This Title", 'Back', goBack, e.message); });
+  }
+
+  // A movie from the beginning plays the server's preroll first (one of its preroll videos, as
+  // Plex's own players do), in the same player: Skip, or its end, starts the movie. It isn't
+  // reported to Plex, so it's no one's progress or history.
+  function begin(p) {
+    if (!p.info.preroll) return start(p, p.offset);
+    var main = p.pre = { id: p.id, info: p.info, offset: p.offset };
+    p.id = main.info.preroll.id;
+    api('/api/play/' + p.id + '?q=' + p.q).then(function (info) {
+      if (P !== p || p.pre !== main) return;
+      p.info = info;
+      p.ui.dur.textContent = clock(info.duration / 1000);
+      start(p, 0);
+    }).catch(function () { if (P === p && p.pre === main) endPreroll(p); });
+  }
+  function endPreroll(p) {
+    var main = p.pre;
+    if (!main) return;
+    p.pre = null;
+    stopStreams(p, true);
+    if (p.native) nDetach(p);
+    p.id = main.id; p.info = main.info; p.ended = false;
+    p.leveled = main.info.leveled !== false;
+    p.ui.dur.textContent = clock(main.info.duration / 1000);
+    start(p, main.offset);
   }
 
   // The sound: the volume, or none while muted.
@@ -1051,11 +1077,12 @@
     u.tracks = el('button', { class: 'icon-btn tracks-btn', 'aria-label': 'Subtitles', onclick: function (e) { e.stopPropagation(); toggleTracks(p, 'subs'); } }, icon('cc'));
     u.soundBtn = p.native ? null : el('button', { class: 'icon-btn tracks-btn', 'aria-label': 'Sound', onclick: function (e) { e.stopPropagation(); toggleTracks(p, 'sound'); } }, icon('eq'));
     u.subEl = el('div', { class: 'p-subs' });
+    u.skipLabel = el('span', { text: 'Skip Intro' });
     u.skipIntro = el('button', { class: 'btn btn-glass skip-intro hidden', onclick: function (e) {
       e.stopPropagation();
-      var intro = marker(p, 'intro');
-      if (intro) seek(p, intro.end / 1000);
-    } }, icon('fwd'), 'Skip intro');
+      var s = skipNow(p, position(p));
+      if (s) s.go();
+    } }, icon('fwd'), u.skipLabel);
     var volIn = el('input', { type: 'range', min: 0, max: 100, value: Math.round(vol * 100), 'aria-label': 'Volume' });
     volIn.addEventListener('input', function () {
       vol = volIn.value / 100; store('pd_vol', vol);
@@ -1249,7 +1276,7 @@
   // first time): asked again every 20 s while it plays; once it's in, the stream starts
   // again where it is, at the title's own level. Once per title and sound track.
   function watchLevel(p) {
-    if (p.native || p.leveled || p.levelTimer) return;
+    if (p.native || p.leveled || p.levelTimer || p.pre) return;
     p.levelTimer = setTimeout(function () {
       p.levelTimer = null;
       if (P !== p || p.leveled) return;
@@ -1506,7 +1533,7 @@
     if (p.sub === id) return;
     p.sub = id; p.subs = null; p.ui.subEl.textContent = '';
     if (!id) return;
-    api('/api/subs/' + p.id + '?stream=' + id).then(function (cues) {
+    api('/api/subs/' + (p.pre ? p.pre.id : p.id) + '?stream=' + id).then(function (cues) {
       if (P === p && p.sub === id) { p.subs = cues; p.subAt = 0; }
     }).catch(function () { if (P === p && p.sub === id) toast("Couldn't load those subtitles"); });
   }
@@ -1526,6 +1553,7 @@
   }
   function paintSub(p, pos) {
     var c = p.subs, el2 = p.ui.subEl;
+    if (p.pre) { if (el2.dataset.t) { el2.dataset.t = ''; el2.textContent = ''; } return; }
     if (!c || !c.length) return;
     // From the last cue shown: forwards as it plays, back to the start after a seek back.
     var i = p.subAt || 0;
@@ -1536,15 +1564,27 @@
     if (el2.dataset.t !== text) { el2.dataset.t = text; el2.textContent = text; }
   }
 
-  // Intro and credits, where Plex marked them: "Skip intro" while it plays, and Up Next
-  // (with its countdown) when the credits start instead of in the last 25 seconds.
-  function marker(p, type) { return (p.info.markers || []).filter(function (m) { return m.type === type; })[0]; }
+  // Intro and credits, where Plex marked them. Skip Intro; Skip Credits, which goes to the
+  // scene after them (a mid- or post-credits scene: Plex marks the credits around it in parts)
+  // or, at the last part, to what's next (the next episode, or the end). Up Next (with its
+  // countdown) when the last part starts, instead of in the last 25 seconds; not before a
+  // scene that's still to come.
+  function skipNow(p, pos) {
+    if (p.pre) return { label: 'Skip', go: function () { endPreroll(p); } };
+    var ms = pos * 1000;
+    var k = (p.info.markers || []).filter(function (m) { return ms >= m.start && ms < m.end - 1500; })[0];
+    if (!k) return null;
+    if (k.type === 'intro') return { label: 'Skip Intro', go: function () { seek(p, k.end / 1000); } };
+    if (!k.final) return { label: 'Skip Credits', go: function () { seek(p, k.end / 1000); } };
+    if (p.ui.up) return null; // Up Next is up: its own buttons
+    return { label: 'Skip Credits', go: function () { if (p.info.next && !p.cancelNext) playNext(p); else ended(p); } };
+  }
   function markerTick(p, pos, durS) {
-    var intro = marker(p, 'intro');
-    var inIntro = !!intro && pos * 1000 >= intro.start && pos * 1000 < intro.end - 1500;
-    p.ui.skipIntro.classList.toggle('hidden', !inIntro);
-    var credits = marker(p, 'credits');
-    if (credits && p.info.next && !p.upShown && !p.cancelNext && pos * 1000 >= credits.start && durS - pos > 10) showUpNext(p, true);
+    var s = skipNow(p, pos);
+    p.ui.skipIntro.classList.toggle('hidden', !s);
+    if (s && p.ui.skipLabel.textContent !== s.label) p.ui.skipLabel.textContent = s.label;
+    var last = (p.info.markers || []).filter(function (m) { return m.type === 'credits' && m.final; })[0];
+    if (last && p.info.next && !p.upShown && !p.cancelNext && pos * 1000 >= last.start && durS - pos > 10) showUpNext(p, true);
   }
 
   // The screen kept on while the canvas plays: a playing <video> keeps it on by itself,
@@ -1563,7 +1603,7 @@
   }
 
   function report(p, state, posOverride) {
-    if (!p.info) return;
+    if (!p.info || p.pre) return;
     p.reported = Date.now();
     var pos = posOverride != null ? posOverride : position(p);
     api('/api/progress', { method: 'POST', keepalive: true, body: {
@@ -1686,20 +1726,20 @@
     var n = p.info.next;
     p.upShown = true;
     hideUpNext(p);
-    var playNow = el('button', { class: 'btn btn-gold', onclick: function () { playNext(p); } }, icon('next'), el('span', { text: 'Play now' }));
+    var playNow = el('button', { class: 'btn btn-gold', onclick: function () { playNext(p); } }, icon('next'), el('span', { text: 'Play Now' }));
     p.ui.up = el('div', { class: 'upnext' },
-      el('div', { class: 'eyebrow' }, icon('next'), 'Up next'),
+      el('div', { class: 'eyebrow' }, icon('next'), 'Up Next'),
       el('div', { class: 't', text: epCode(n) + ' — ' + n.title }),
       el('div', { class: 'row-btns' }, playNow,
-        el('button', { class: 'btn btn-glass', onclick: function () { p.cancelNext = true; hideUpNext(p); } }, 'Not now')));
+        el('button', { class: 'btn btn-glass', onclick: function () { p.cancelNext = true; hideUpNext(p); } }, 'Not Now')));
     p.ui.stage.appendChild(p.ui.up);
     if (countdown) {
       var left = 8;
-      playNow.lastChild.textContent = 'Play now · ' + left;
+      playNow.lastChild.textContent = 'Play Now · ' + left;
       p.nextTimer = setInterval(function () {
         if (P !== p) return clearInterval(p.nextTimer);
         if (--left <= 0) { clearInterval(p.nextTimer); playNext(p); return; }
-        playNow.lastChild.textContent = 'Play now · ' + left;
+        playNow.lastChild.textContent = 'Play Now · ' + left;
       }, 1000);
     }
   }
@@ -1710,6 +1750,7 @@
   function playNext(p) { location.replace('#/play/' + p.info.next.id + '?t=0'); }
 
   function ended(p) {
+    if (p.pre) return endPreroll(p);
     if (p.ended) return;
     p.ended = true;
     var durS = p.info.duration / 1000;
@@ -1720,7 +1761,7 @@
     report(p, 'stopped', durS);
     showUI(p);
     if (p.info.next && !p.cancelNext) showUpNext(p, true);
-    else message(p, "That's a wrap 🎬", 'Watch again', function () { p.ended = false; start(p, 0); });
+    else message(p, "That's a Wrap", 'Watch Again', function () { p.ended = false; start(p, 0); });
   }
 
   function closePlayer() {

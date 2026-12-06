@@ -306,6 +306,17 @@ test("the player's title info: sound tracks, text subtitles, intro and credits, 
   assert.equal(info.preview, '/library/parts/1080/indexes/sd/');
 });
 
+test('a movie from the beginning gets one preroll; credits with a scene between are marked', async (t) => {
+  const { srv } = await setup(t);
+  const play = async (q) => json(get(srv, '/api/play/11?' + q, { cookie: srv.cookie.owner }));
+  const info = await play('q=720&pre=1');
+  assert.deepEqual(info.preroll, { id: '90', title: 'Studio Logo', duration: 8000 });
+  assert.equal((await play('q=720')).preroll, null, 'not asked (resumed): none');
+  assert.deepEqual(info.markers, [{ type: 'credits', start: 4700000, end: 4800000 }, { type: 'credits', start: 4900000, end: 5000000, final: true }]);
+  assert.equal((await json(get(srv, '/api/play/41?pre=1', { cookie: srv.cookie.owner }))).preroll, null, 'an episode: none');
+  assert.equal((await json(get(srv, '/api/play/90', { cookie: srv.cookie.owner }))).type, 'clip', 'the preroll opens like a title');
+});
+
 test('subtitles: read out once to cues, markup gone; from the file, or its own file next to it', async (t) => {
   const { srv } = await setup(t);
   const subs = (id, stream) => get(srv, `/api/subs/${id}?stream=${stream}`, { cookie: srv.cookie.owner });

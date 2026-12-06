@@ -460,6 +460,8 @@ router.get('/play/:id', wrap(async (req, res) => {
   const busy = streamsInUse(req.sid) >= MAX_STREAMS;
   let next = null;
   try { next = await library.nextEpisode(req.session.serverToken, m); } catch (e) { /* optional */ }
+  // A movie started from the beginning (pre=1): the preroll to play first
+  const preroll = req.query.pre === '1' ? await library.preroll(req.session.serverToken, m) : null;
   // Its sound's level, measured from now (in the background) if it hasn't been.
   const leveled = await loudness.done(src).catch(() => true);
   if (!leveled) void loudness.ensure(src, req.session.serverToken);
@@ -471,11 +473,13 @@ router.get('/play/:id', wrap(async (req, res) => {
     codecs: canvasCodecs,
     busy,
     next,
+    preroll,
     audios: src.audios,
     subs: src.subs.map(({ id, title, selected, lang, forced }) => ({ id, title, selected, lang, forced })),
-    // Where the intro and the credits are (episodes Plex has analysed), in ms.
+    // Where the intro and the credits are (what Plex has analysed), in ms. Credits with a scene
+    // after them (a mid- or post-credits scene) are several markers; the last part is final.
     markers: (m.Marker || []).filter((k) => k.type === 'intro' || k.type === 'credits')
-      .map((k) => ({ type: k.type, start: k.startTimeOffset, end: k.endTimeOffset })),
+      .map((k) => ({ type: k.type, start: k.startTimeOffset, end: k.endTimeOffset, ...(k.final ? { final: true } : {}) })),
     preview: src.previews ? `/library/parts/${src.partId}/indexes/sd/` : null,
   });
 }));

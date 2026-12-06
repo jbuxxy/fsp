@@ -58,6 +58,23 @@ async function getItem(token, id) {
   return m;
 }
 
+// The preroll before a movie, as Plex's own players play it: one of the server's preroll
+// videos (Settings > Extras, one at random each time), no trailers. { id, title, duration },
+// or null: not a movie, none set, or not one this viewer may open (then the movie just starts).
+async function preroll(token, m) {
+  if (m.type !== 'movie') return null;
+  try {
+    const uri = `server://${await plex.serverIdentity()}/com.plexapp.plugins.library/library/metadata/${m.ratingKey}`;
+    const q = await plex.pms(`/playQueues?${new URLSearchParams({ type: 'video', uri, extrasPrefixCount: '0' })}`, token, { method: 'POST' });
+    const c = items(q).find((x) => x.type === 'clip' && !x.extraType && x.ratingKey !== m.ratingKey);
+    if (!c || !isKey(c.ratingKey)) return null;
+    await getItem(token, c.ratingKey); // what the player opens next: checked now
+    return { id: c.ratingKey, title: c.title, duration: c.duration };
+  } catch (e) {
+    return null;
+  }
+}
+
 // Next episode after `ep` in its show, or null.
 // The episode after this one: from its season, or the first of the next season. (The
 // show's allLeaves is every episode's full metadata: hundreds for a long show.)
@@ -324,4 +341,4 @@ router.get('/thumb', wrap(async (req, res) => {
   Readable.fromWeb(r.body).pipe(res);
 }));
 
-module.exports = { router, getItem, nextEpisode, lighterTwin, slim, isKey, visibleSections, PLAYABLE };
+module.exports = { router, getItem, nextEpisode, preroll, lighterTwin, slim, isKey, visibleSections, PLAYABLE };
