@@ -205,6 +205,8 @@
   function epCode(m) { return 'S' + (m.parentIndex != null ? m.parentIndex : '?') + ' · E' + (m.index != null ? m.index : '?'); }
   function progressBar(m) { return m.viewOffset ? el('div', { class: 'prog' }, el('i', { style: 'width:' + pct(m) + '%' })) : null; }
   function playHash(m) { return '#/play/' + m.id + '?t=' + Math.floor((m.viewOffset || 0) / 1000); }
+  // A tap that doesn't say where to start (a card, an episode): one with progress asks first
+  function playAsk(m) { return '#/play/' + m.id + (m.viewOffset > 0 ? '?ask=1' : '?t=0'); }
 
   var toastTimer;
   function toast(msg) {
@@ -661,11 +663,11 @@
       var card = el('div', { class: 'hero featured' },
         el('div', { class: 'hero-bg', style: bg ? 'background-image:url("' + bg + '")' : '' }),
         el('div', { class: 'hero-body' },
-          el('div', { class: 'eyebrow' }, icon('star'), 'New for you'),
+          el('div', { class: 'eyebrow' }, icon('star'), 'New for You'),
           el('h2', { text: isEp ? m.grandparentTitle : m.title }),
           el('div', { class: 'meta', text: isEp ? epCode(m) + ' — ' + m.title : m.year || '' }),
           el('div', { class: 'row-btns' },
-            m.type === 'movie' || isEp ? el('a', { class: 'btn btn-gold btn-xl', href: '#/play/' + m.id + '?t=0' }, icon('play'), 'Play') : null,
+            m.type === 'movie' || isEp ? el('a', { class: 'btn btn-gold btn-xl', href: playAsk(m) }, icon('play'), 'Play') : null,
             el('a', { class: 'btn btn-glass btn-xl', href: '#/item/' + (isEp ? m.grandparentId || m.id : m.id) }, 'Details')),
           list.length > 1 ? el('div', { class: 'dots' }, list.map(function (x, j) { return el('i', { class: j === (i - 1) % list.length ? 'on' : '' }); })) : null));
       if (cur) cur.replaceWith(card); else slot.appendChild(card);
@@ -708,7 +710,7 @@
 
   function wideCard(m) {
     var isEp = m.type === 'episode';
-    return el('div', { class: 'wide', onclick: function () { location.hash = playHash(m); } },
+    return el('div', { class: 'wide', onclick: function () { location.hash = playAsk(m); } },
       el('div', { class: 'pic' }, pic(thumb(isEp ? m.thumb : m.art || m.thumb, 640, 360), m.title),
         el('div', { class: 'play' }, icon('play')), progressBar(m)),
       el('div', { class: 't', text: isEp ? m.grandparentTitle : m.title }),
@@ -849,11 +851,11 @@
     if (m.playable) {
       if (m.viewOffset > 0) {
         actions.appendChild(el('a', { class: 'btn btn-gold btn-xl', href: playHash(m) }, icon('play'), 'Resume from ' + clock(m.viewOffset / 1000)));
-        actions.appendChild(el('a', { class: 'btn btn-glass btn-xl', href: '#/play/' + m.id + '?t=0' }, icon('restart'), 'Start over'));
+        actions.appendChild(el('a', { class: 'btn btn-glass btn-xl', href: '#/play/' + m.id + '?t=0' }, icon('restart'), 'Start Over'));
       } else {
-        actions.appendChild(el('a', { class: 'btn btn-gold btn-xl', href: '#/play/' + m.id + '?t=0' }, icon('play'), m.viewCount ? 'Watch again' : 'Play'));
+        actions.appendChild(el('a', { class: 'btn btn-gold btn-xl', href: '#/play/' + m.id + '?t=0' }, icon('play'), m.viewCount ? 'Watch Again' : 'Play'));
       }
-      if (isEp && m.grandparentId) actions.appendChild(el('a', { class: 'btn btn-glass btn-xl', href: '#/item/' + m.grandparentId }, icon('tv'), 'All episodes'));
+      if (isEp && m.grandparentId) actions.appendChild(el('a', { class: 'btn btn-glass btn-xl', href: '#/item/' + m.grandparentId }, icon('tv'), 'All Episodes'));
     }
 
     d.appendChild(el('div', { class: 'd-wrap' },
@@ -913,7 +915,7 @@
     if (!eps.length) return el('div', { class: 'sub', style: 'margin-top:20px', text: 'No episodes.' });
     return el('div', { class: 'eps' }, eps.map(function (e, i) {
       var watched = e.viewCount && !e.viewOffset;
-      var row = el('div', { class: 'ep', onclick: function () { location.hash = playHash(e); } },
+      var row = el('div', { class: 'ep', onclick: function () { location.hash = playAsk(e); } },
         el('div', { class: 'th' }, pic(thumb(e.thumb, 520, 292), 'E' + e.index), el('div', { class: 'play' }, icon('play')), progressBar(e)),
         el('div', { class: 'bd' },
           el('div', { class: 'n', text: 'Episode ' + (e.index != null ? e.index : '') }),
@@ -946,7 +948,7 @@
   var vol = parseFloat(store('pd_vol'));
   if (isNaN(vol)) vol = 1;
 
-  function openPlayer(id, t) {
+  function openPlayer(id, t, ask) {
     if (P && P.id === id) return;
     closePlayer();
     var p = P = {
@@ -955,7 +957,7 @@
       // The car's quality comes from its model, or the one picked by hand; it doesn't
       // step down by itself.
       id: id, q: NATIVE ? store('pd_qv') || 'orig' : Math.min(parseInt(store('pd_q'), 10) || 1080, window.H264 ? H264.maxQ() : 720),
-      codec: 'h264', backend: null, offset: t || 0, frames: 0, vOff: null,
+      codec: 'h264', backend: null, offset: t || 0, frames: 0, vOff: null, ask: !!ask,
       playing: false, ended: false, info: null, lastFrame: 0, reported: 0,
       jsm: null, canvas: null, ui: {}, native: NATIVE,
       // The car's sound (the server's SOUND): 0 the film's mix, 1 dialogue boosted, 2 night.
@@ -992,6 +994,7 @@
   // Plex's own players do), in the same player: Skip, or its end, starts the movie. It isn't
   // reported to Plex, so it's no one's progress or history.
   function begin(p) {
+    if (p.ask) return askStart(p);
     if (!p.info.preroll) return start(p, p.offset);
     var main = p.pre = { id: p.id, info: p.info, offset: p.offset };
     p.id = main.info.preroll.id;
@@ -1001,6 +1004,28 @@
       p.ui.dur.textContent = clock(info.duration / 1000);
       start(p, 0);
     }).catch(function () { if (P === p && p.pre === main) endPreroll(p); });
+  }
+  // Opened without a place to start (a card, an episode) and it has progress: where from.
+  // Resuming skips the preroll; from the beginning plays it, as Play does.
+  function askStart(p) {
+    p.ask = false;
+    var at = (p.info.viewOffset || 0) / 1000, durS = (p.info.duration || 0) / 1000;
+    if (at < 10 || (durS && durS - at < 30)) { p.offset = 0; return begin(p); }
+    hideMessage(p);
+    buffering(p, false);
+    function go(sec) {
+      hideMessage(p);
+      p.offset = sec;
+      if (sec) p.info.preroll = null;
+      begin(p);
+    }
+    p.ui.msg = el('div', { class: 'p-msg' }, el('div', null,
+      el('h3', { text: 'Pick Up Where You Left Off?' }),
+      el('div', { class: 'sub', style: 'margin:-10px 0 22px', text: dur(p.info.duration - p.info.viewOffset) + ' Left' }),
+      el('div', { class: 'row-btns', style: 'justify-content:center' },
+        el('button', { class: 'btn btn-gold btn-xl', onclick: function () { go(at); } }, icon('play'), 'Resume from ' + clock(at)),
+        el('button', { class: 'btn btn-glass btn-xl', onclick: function () { go(0); } }, icon('restart'), 'Start from the Beginning'))));
+    p.ui.stage.appendChild(p.ui.msg);
   }
   function endPreroll(p) {
     var main = p.pre;
@@ -1896,7 +1921,7 @@
     var key = path[0] === 'play' ? lastView : h;
     if (path[0] === 'play') {
       if (!lastView) { lastView = ''; viewHome(); } // deep link: give the player something behind it
-      return openPlayer(path[1], parseFloat(params.get('t')) || 0);
+      return openPlayer(path[1], parseFloat(params.get('t')) || 0, params.get('ask') === '1');
     }
     if (key === lastView && viewEl && viewEl.childNodes.length) return; // returning from the player
     lastView = key;
