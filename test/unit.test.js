@@ -180,15 +180,3 @@ test('a Plex server counts even when plex.tv leaves "server" out of what it prov
   assert.equal(isPlexServer({ product: 'Plexamp', provides: 'client,player,pubsub-player' }), false);
   assert.equal(isPlexServer({ product: 'Plex for Roku', provides: 'player,pubsub-player' }), false);
 });
-
-test('Skip Credits: a credits part is the last only when it runs to the end, whatever Plex calls final', () => {
-  const { markersOf } = stream._test;
-  const min = 60000;
-  // Plex found the credits before the post-credits scene and called them final
-  assert.deepEqual(markersOf([{ type: 'credits', startTimeOffset: 120 * min, endTimeOffset: 126 * min, final: true }], 130 * min),
-    [{ type: 'credits', start: 120 * min, end: 126 * min }], 'a scene after: Skip Credits goes to it');
-  assert.deepEqual(markersOf([{ type: 'credits', startTimeOffset: 120 * min, endTimeOffset: 130 * min - 5000 }], 130 * min),
-    [{ type: 'credits', start: 120 * min, end: 130 * min - 5000, final: true }], 'to the end: the last part');
-  assert.deepEqual(markersOf([{ type: 'intro', startTimeOffset: 0, endTimeOffset: 30000, final: true }], 30000)[0].final, undefined, 'an intro is never final');
-  assert.equal(markersOf([{ type: 'credits', startTimeOffset: 1, endTimeOffset: 2, final: true }], 0)[0].final, true, 'no duration: Plex decides');
-});

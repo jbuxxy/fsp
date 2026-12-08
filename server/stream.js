@@ -452,19 +452,6 @@ router.get('/video', wrap(async (req, res) => {
       device: plex.cleanDevice({ id: req.query.device, name: req.query.dname }, req.ip) });
 }));
 
-// Where the intro and the credits are (what Plex has analysed), in ms. Credits with a scene
-// after them (a mid- or post-credits scene) are several markers; the last part is final.
-// Plex calls a credits marker final when it found no more credits after it, even with a
-// scene still to come (Spider-Man: Brand New Day), so final here is a part that runs to
-// the end: Skip Credits on any other goes to the scene after it, not to the end.
-const FINAL_GAP = 20000;
-function markersOf(list, duration) {
-  return (list || []).filter((k) => k.type === 'intro' || k.type === 'credits').map((k) => {
-    const final = k.type === 'credits' && (duration ? duration - k.endTimeOffset < FINAL_GAP : !!k.final);
-    return { type: k.type, start: k.startTimeOffset, end: k.endTimeOffset, ...(final ? { final: true } : {}) };
-  });
-}
-
 // What the player needs before starting: title, duration, resume point, next episode.
 router.get('/play/:id', wrap(async (req, res) => {
   if (!library.isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
@@ -489,7 +476,10 @@ router.get('/play/:id', wrap(async (req, res) => {
     preroll,
     audios: src.audios,
     subs: src.subs.map(({ id, title, selected, lang, forced }) => ({ id, title, selected, lang, forced })),
-    markers: markersOf(m.Marker, src.duration),
+    // Where the intro and the credits are (what Plex has analysed), in ms. Credits with a scene
+    // after them (a mid- or post-credits scene) are several markers; the last part is final.
+    markers: (m.Marker || []).filter((k) => k.type === 'intro' || k.type === 'credits')
+      .map((k) => ({ type: k.type, start: k.startTimeOffset, end: k.endTimeOffset, ...(k.final ? { final: true } : {}) })),
     preview: src.previews ? `/library/parts/${src.partId}/indexes/sd/` : null,
   });
 }));
@@ -599,5 +589,5 @@ function killAll() {
 module.exports = {
   router, killAll, nowPlaying, startVideo, resolve, qualityOf, codecOf, probe, MAX_STREAMS,
   canvasCodecs: () => canvasCodecs,
-  _test: { markersOf, pickSource, videoArgs, h264Size, outputFps, streamsInUse, parseSrt, forwardable },
+  _test: { pickSource, videoArgs, h264Size, outputFps, streamsInUse, parseSrt, forwardable },
 };
