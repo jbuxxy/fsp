@@ -198,26 +198,30 @@ async function lighterTwin(token, item, maxHeight = 1080) {
   return best;
 }
 
-// The drawer's two requests: say when one is slow or fails, and for whom.
+// The drawer's two requests: how long each took, for whom, and how many it found.
 router.use(['/sections', '/playlists'], (req, res, next) => {
   const t0 = Date.now();
   res.on('finish', () => {
     const ms = Date.now() - t0;
-    if (ms > 1500 || res.statusCode >= 400) console.log(`[drawer] ${req.session.username || '?'} ${req.path} ${res.statusCode} in ${ms}ms`);
+    console.log(`[drawer] ${req.session.username || '?'} ${req.path} ${res.statusCode} in ${ms}ms${res.locals.count != null ? ` (${res.locals.count})` : ''}`);
   });
   next();
 });
 
 router.get('/sections', wrap(async (req, res) => {
-  res.json(await visibleSections(req.session.serverToken));
+  const list = await visibleSections(req.session.serverToken);
+  res.locals.count = list.length;
+  res.json(list);
 }));
 
 // The user's own video playlists (Plex keeps playlists per account), for the drawer.
 // Each opens as a "See all" page of its items, in the playlist's order.
 router.get('/playlists', wrap(async (req, res) => {
   const mc = await plex.pms('/playlists?playlistType=video', req.session.serverToken);
-  res.json(items(mc).filter((p) => isKey(p.ratingKey) && p.leafCount)
-    .map((p) => ({ id: p.ratingKey, title: p.title, count: p.leafCount })));
+  const list = items(mc).filter((p) => isKey(p.ratingKey) && p.leafCount)
+    .map((p) => ({ id: p.ratingKey, title: p.title, count: p.leafCount }));
+  res.locals.count = list.length;
+  res.json(list);
 }));
 
 // Home rows: Plex's own promoted hubs (Recently Added, Recently Released, seasonal and
