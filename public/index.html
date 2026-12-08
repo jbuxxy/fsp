@@ -278,6 +278,10 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .d-link.on{background:linear-gradient(135deg,rgba(255,201,77,.16),rgba(229,160,13,.08)); color:var(--gold-2)}
 .d-link.on svg{color:var(--gold-2)}
 .d-link .chev{display:flex}
+.d-link.d-gap{margin-top:14px; position:relative}
+.d-link.d-gap::before{content:''; position:absolute; left:16px; right:16px; top:-8px; border-top:1px solid var(--line)}
+.grid.pls{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+.poster.sq .pic{aspect-ratio:1/1}
 .d-link .chev svg{font-size:22px; color:var(--dim)}
 /* a library's page */
 .lib-mark{width:56px; height:56px; border-radius:18px; display:grid; place-items:center; flex-shrink:0; font-size:30px; color:var(--gold-ink); background:linear-gradient(135deg,var(--gold-2),var(--gold)); box-shadow:0 10px 30px -8px rgba(229,160,13,.6)}

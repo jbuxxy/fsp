@@ -441,7 +441,7 @@
 
   // ---------- libraries drawer ----------
 
-  // From the left: the libraries, then the user's playlists. One opens its own page; home is the
+  // From the left: the libraries, then Playlists (one entry, its own page). One opens its own page; home is the
   // logo, or that page's back arrow.
   var libHubs = {}; // section id -> Promise of its rows (Recently Added, Recently Released…)
   function sectionHubs(id) {
@@ -452,6 +452,16 @@
     return libHubs[id];
   }
   function allSections() { return sections ? Promise.resolve(sections) : api('/api/sections').then(function (s) { return (sections = s); }); }
+
+  var playlistsP = null;
+  function allPlaylists() {
+    if (!playlistsP) {
+      playlistsP = api('/api/playlists');
+      playlistsP.catch(function () { playlistsP = null; });
+      setTimeout(function () { playlistsP = null; }, 5 * 60000); // made or changed in Plex meanwhile
+    }
+    return playlistsP;
+  }
 
   function openDrawer() {
     var here = location.hash || '#/';
@@ -498,15 +508,11 @@
         list.appendChild(el('a', { class: 'd-link' + (here === href ? ' on' : ''), href: href, onclick: close },
           icon(sec.type === 'show' ? 'tv' : 'movie'), el('span', { text: sec.title }), el('i', { class: 'chev' }, icon('chev'))));
       });
-      // Then the user's playlists, if they have any.
-      return api('/api/playlists').then(function (pls) {
+      // Then one entry for the user's playlists, if they have any: it opens their page.
+      return allPlaylists().then(function (pls) {
         if (!pls.length) return;
-        list.appendChild(el('div', { class: 'd-label', text: 'Playlists' }));
-        pls.forEach(function (pl) {
-          var href = '#/hub?key=' + encodeURIComponent('/playlists/' + pl.id + '/items') + '&t=' + encodeURIComponent(pl.title);
-          list.appendChild(el('a', { class: 'd-link' + (here === href ? ' on' : ''), href: href, onclick: close },
-            icon('playlist'), el('span', { text: pl.title }), el('i', { class: 'chev' }, icon('chev'))));
-        });
+        list.appendChild(el('a', { class: 'd-link d-gap' + (here === '#/playlists' ? ' on' : ''), href: '#/playlists', onclick: close },
+          icon('playlist'), el('span', { text: 'Playlists' }), el('i', { class: 'chev' }, icon('chev'))));
       }).catch(noop); // the libraries are there; playlists can wait for next time
     }
   }
@@ -847,6 +853,35 @@
     pagedGrid(slot, function (start) {
       return api('/api/hub?size=60&start=' + start + '&key=' + encodeURIComponent(key));
     });
+  }
+
+  // ---------- playlists ----------
+
+  // The user's Plex playlists, as cards (Plex's poster collage for each). One opens as a
+  // page of its items, in the playlist's order.
+  function viewPlaylists() {
+    var v = setView();
+    searchInput.value = '';
+    v.appendChild(el('div', { class: 'page-head' },
+      el('button', { class: 'icon-btn back', 'aria-label': 'Home', onclick: function () { location.hash = '#/'; } }, icon('back')),
+      el('span', { class: 'lib-mark' }, icon('playlist')), el('h1', { class: 'page-title', text: 'Playlists' })));
+    var slot = el('div');
+    v.appendChild(slot);
+    slot.appendChild(skeletonGrid(8));
+    allPlaylists().then(function (pls) {
+      slot.innerHTML = '';
+      if (!pls.length) { slot.appendChild(el('div', { class: 'sub', text: 'No playlists yet. Make one in Plex and it shows up here.' })); return; }
+      slot.appendChild(el('div', { class: 'grid pls' }, pls.map(function (pl, i) {
+        var c = el('div', { class: 'poster sq', onclick: function () {
+          location.hash = '#/hub?key=' + encodeURIComponent('/playlists/' + pl.id + '/items') + '&t=' + encodeURIComponent(pl.title);
+        } },
+          el('div', { class: 'pic' }, pic(thumb(pl.art, 440, 440), pl.title)),
+          el('div', { class: 't', text: pl.title }),
+          el('div', { class: 's', text: pl.count + (pl.count === 1 ? ' item' : ' items') + (pl.duration ? ' · ' + dur(pl.duration) : '') }));
+        c.style.animationDelay = Math.min(i, 20) * 25 + 'ms';
+        return c;
+      })));
+    }).catch(function (e) { slot.innerHTML = ''; toast(e.message); });
   }
 
   // ---------- item ----------
@@ -1989,6 +2024,7 @@
     if (path[0] === 'search') return viewSearch(params.get('q') || '');
     if (path[0] === 'hub') return viewHub(params.get('key') || '', params.get('t') || '');
     if (path[0] === 'lib' && path[1]) return viewLibrary(path[1]);
+    if (path[0] === 'playlists') return viewPlaylists();
     return viewHome();
   }
 

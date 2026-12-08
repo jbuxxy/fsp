@@ -219,7 +219,10 @@ router.get('/sections', wrap(async (req, res) => {
 router.get('/playlists', wrap(async (req, res) => {
   const mc = await plex.pms('/playlists?playlistType=video', req.session.serverToken);
   const list = items(mc).filter((p) => isKey(p.ratingKey) && p.leafCount)
-    .map((p) => ({ id: p.ratingKey, title: p.title, count: p.leafCount }));
+    .map((p) => ({
+      id: p.ratingKey, title: p.title, count: p.leafCount, duration: p.duration,
+      art: /^\/playlists\/\d+\/composite\/\d+$/.test(p.composite || '') ? p.composite : null, // Plex's 2×2 poster collage
+    }));
   res.locals.count = list.length;
   res.json(list);
 }));
@@ -359,10 +362,10 @@ router.get('/search', wrap(async (req, res) => {
   res.json(out);
 }));
 
-// Poster/still images, resized by Plex. Only library image paths are allowed.
+// Poster/still images, resized by Plex. Only library image paths (and playlists' collages) are allowed.
 router.get('/thumb', wrap(async (req, res) => {
   const p = String(req.query.path || '');
-  if (!/^\/library\/[\w/.-]+$/.test(p)) return res.status(400).end();
+  if (!/^\/library\/[\w/.-]+$/.test(p) && !/^\/playlists\/\d+\/composite\/\d+$/.test(p)) return res.status(400).end();
   const w = Math.min(800, Math.max(40, parseInt(req.query.w, 10) || 240));
   const h = Math.min(1200, Math.max(40, parseInt(req.query.h, 10) || 360));
   const qs = new URLSearchParams({ width: w, height: h, minSize: 1, upscale: 1, url: p });
