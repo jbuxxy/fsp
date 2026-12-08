@@ -27,6 +27,14 @@ app.use((req, res, next) => {
 
 app.get('/healthz', (req, res) => res.send('ok'));
 
+// Which build of the page this is, so a page left open (the car's browser keeps FSP open
+// for days) can notice a new one and reload itself.
+const BUILD = require('crypto').createHash('sha1')
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js')))
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html')))
+  .digest('hex').slice(0, 12);
+app.get('/version', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ build: BUILD }); });
+
 app.use('/auth', auth.router);
 // Frunk Watch Party (server to server, LAN only, shared secret): see partner.js
 app.use('/partner', partner.router);

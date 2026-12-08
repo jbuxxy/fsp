@@ -1994,6 +1994,20 @@
 
   window.addEventListener('hashchange', route);
 
+  // A page left open (the car's browser keeps it for days) reloads itself once a new
+  // version of FSP is live, but never in the middle of something playing.
+  var build = null;
+  function checkBuild() {
+    fetch('/version', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (v) {
+      if (!build) { build = v.build; return; }
+      if (v.build !== build && !P && !/^#\/play/.test(location.hash)) location.reload();
+    }).catch(noop);
+  }
+  checkBuild();
+  setInterval(checkBuild, 5 * 60000);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkBuild(); });
+  window.addEventListener('hashchange', function () { if (!P) checkBuild(); });
+
   // ---------- boot ----------
 
   (function boot() {

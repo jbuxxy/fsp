@@ -198,6 +198,16 @@ async function lighterTwin(token, item, maxHeight = 1080) {
   return best;
 }
 
+// The drawer's two requests: say when one is slow or fails, and for whom.
+router.use(['/sections', '/playlists'], (req, res, next) => {
+  const t0 = Date.now();
+  res.on('finish', () => {
+    const ms = Date.now() - t0;
+    if (ms > 1500 || res.statusCode >= 400) console.log(`[drawer] ${req.session.username || '?'} ${req.path} ${res.statusCode} in ${ms}ms`);
+  });
+  next();
+});
+
 router.get('/sections', wrap(async (req, res) => {
   res.json(await visibleSections(req.session.serverToken));
 }));
