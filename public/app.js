@@ -123,6 +123,7 @@
     star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
     restart: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
     eq: 'M7 18h2V6H7v12zm4 4h2V2h-2v20zm-8-8h2v-4H3v4zm12 4h2V6h-2v12zm4-8v4h2v-4h-2z',
+    playlist: 'M19 9H2v2h17V9zm0-4H2v2h17V5zM2 15h13v-2H2v2zm15-2v6l5-3-5-3z',
     chev: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
     cc: 'M19 4H5c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1c0 .55-.45 1-1 1H7c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1c0 .55-.45 1-1 1h-3c-.55 0-1-.45-1-1v-4c0-.55.45-1 1-1h3c.55 0 1 .45 1 1v1z',
     share: 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11A2.99 2.99 0 0021 5a3 3 0 10-5.91.7L8.04 9.81A2.99 2.99 0 003 12a3 3 0 005.04 2.19l7.12 4.16c-.05.21-.08.43-.08.65A2.92 2.92 0 1018 16.08z',
@@ -440,7 +441,7 @@
 
   // ---------- libraries drawer ----------
 
-  // From the left: the libraries, nothing else. One opens its own page; home is the
+  // From the left: the libraries, then the user's playlists. One opens its own page; home is the
   // logo, or that page's back arrow.
   var libHubs = {}; // section id -> Promise of its rows (Recently Added, Recently Released…)
   function sectionHubs(id) {
@@ -476,6 +477,16 @@
         // A link to where you already are doesn't change the hash: close by hand.
         list.appendChild(el('a', { class: 'd-link' + (here === href ? ' on' : ''), href: href, onclick: close },
           icon(sec.type === 'show' ? 'tv' : 'movie'), el('span', { text: sec.title }), el('i', { class: 'chev' }, icon('chev'))));
+      });
+      // Then the user's playlists, if they have any.
+      return api('/api/playlists').then(function (pls) {
+        if (!pls.length) return;
+        list.appendChild(el('div', { class: 'd-label', text: 'Playlists' }));
+        pls.forEach(function (pl) {
+          var href = '#/hub?key=' + encodeURIComponent('/playlists/' + pl.id + '/items') + '&t=' + encodeURIComponent(pl.title);
+          list.appendChild(el('a', { class: 'd-link' + (here === href ? ' on' : ''), href: href, onclick: close },
+            icon('playlist'), el('span', { text: pl.title }), el('i', { class: 'chev' }, icon('chev'))));
+        });
       });
     }).catch(function (e) { toast(e.message); });
     scrim.appendChild(drawer);

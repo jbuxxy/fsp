@@ -9,9 +9,9 @@ const BROWSABLE = new Set(['movie', 'show']);
 const LISTABLE = new Set(['movie', 'show', 'season', 'episode', 'clip']);
 // Rows we already draw ourselves (hero + Continue watching)
 const SKIP_HUBS = /^home\.(continue|ondeck)/;
-// "See all" may only page through library listings, hubs and collections. (Not any
+// "See all" may only page through library listings, hubs, collections and playlists. (Not any
 // section path: some, like /refresh, act on a GET.)
-const HUB_KEY = /^\/(library\/sections\/\d+\/(all|recentlyAdded|newest|onDeck|unwatched|recentlyViewed)\b|library\/collections\/\d+\/children|hubs\/)[^\s#]*$/;
+const HUB_KEY = /^\/(library\/sections\/\d+\/(all|recentlyAdded|newest|onDeck|unwatched|recentlyViewed)\b|library\/collections\/\d+\/children|playlists\/\d+\/items|hubs\/)[^\s#]*$/;
 
 const isKey = (v) => /^\d{1,12}$/.test(String(v));
 
@@ -191,6 +191,14 @@ async function lighterTwin(token, item, maxHeight = 1080) {
 
 router.get('/sections', wrap(async (req, res) => {
   res.json(await visibleSections(req.session.serverToken));
+}));
+
+// The user's own video playlists (Plex keeps playlists per account), for the drawer.
+// Each opens as a "See all" page of its items, in the playlist's order.
+router.get('/playlists', wrap(async (req, res) => {
+  const mc = await plex.pms('/playlists?playlistType=video', req.session.serverToken);
+  res.json(items(mc).filter((p) => isKey(p.ratingKey) && p.leafCount)
+    .map((p) => ({ id: p.ratingKey, title: p.title, count: p.leafCount })));
 }));
 
 // Home rows: Plex's own promoted hubs (Recently Added, Recently Released, seasonal and
