@@ -115,11 +115,13 @@ async function resolve(session, id, q) {
     // A 4K item plays from its 1080p copy in another library when there is one.
     const item = await library.lighterTwin(session.serverToken, asked);
     if (item !== asked) console.log(`[stream] ${asked.title}: playing the lighter copy ${item.ratingKey} (from ${asked.ratingKey})`);
-    hit = { at: Date.now(), item };
+    // The other copies, for their credits markers (the 4K one is often analysed first)
+    const copies = item.type === 'movie' ? await library.copiesOf(session.serverToken, item).catch(() => []) : [];
+    hit = { at: Date.now(), item, copies };
     itemCache.set(key, hit);
     for (const [k, v] of itemCache) if (Date.now() - v.at > 120000) itemCache.delete(k);
   }
-  return { ...pickSource(hit.item, q), item: hit.item };
+  return { ...pickSource(hit.item, q), item: hit.item, copies: hit.copies };
 }
 
 // ---------- process bookkeeping ----------
@@ -457,11 +459,30 @@ router.get('/video', wrap(async (req, res) => {
 // Plex calls a credits marker final when it found no more credits after it, even with a
 // scene still to come (Spider-Man: Brand New Day), so final here is a part that runs to
 // the end: Skip Credits on any other goes to the scene after it, not to the end.
+//
+// Plex finds the credits in each copy of a film on its own, and can miss a scene in one
+// copy that it found in another (Brand New Day: one credits part to the end in the
+// 1080p copy, the post-credits scene between two parts in the 4K one), or not have
+// looked at a copy yet. A copy of the same length (within a few seconds: another
+// release of the same cut) with more credits parts lends them, lined up on the end;
+// one with an intro when this has none lends that, lined up on the start.
 const FINAL_GAP = 20000;
-function markersOf(list, duration) {
-  return (list || []).filter((k) => k.type === 'intro' || k.type === 'credits').map((k) => {
-    const final = k.type === 'credits' && (duration ? duration - k.endTimeOffset < FINAL_GAP : !!k.final);
-    return { type: k.type, start: k.startTimeOffset, end: k.endTimeOffset, ...(final ? { final: true } : {}) };
+const SAME_CUT = 5000;
+function markersOf(list, duration, copies = []) {
+  const of = (l, type) => (l || []).filter((k) => k.type === type);
+  let intros = of(list, 'intro').map((k) => [k, 0]);
+  let credits = of(list, 'credits').map((k) => [k, 0]);
+  for (const c of copies) {
+    const d = (c.Media && c.Media[0] && c.Media[0].duration) || c.duration;
+    if (!duration || !d || Math.abs(duration - d) > SAME_CUT) continue;
+    const ci = of(c.Marker, 'intro'), cc = of(c.Marker, 'credits');
+    if (!intros.length && ci.length) intros = ci.map((k) => [k, 0]);
+    if (cc.length > credits.length) credits = cc.map((k) => [k, duration - d]);
+  }
+  return [...intros, ...credits].sort((a, b) => a[0].startTimeOffset - b[0].startTimeOffset).map(([k, shift]) => {
+    const start = Math.max(0, k.startTimeOffset + shift), end = Math.min(duration || Infinity, k.endTimeOffset + shift);
+    const final = k.type === 'credits' && (duration ? duration - end < FINAL_GAP : !!k.final);
+    return { type: k.type, start, end, ...(final ? { final: true } : {}) };
   });
 }
 
@@ -489,7 +510,7 @@ router.get('/play/:id', wrap(async (req, res) => {
     preroll,
     audios: src.audios,
     subs: src.subs.map(({ id, title, selected, lang, forced }) => ({ id, title, selected, lang, forced })),
-    markers: markersOf(m.Marker, src.duration),
+    markers: markersOf(m.Marker, src.duration, src.copies),
     preview: src.previews ? `/library/parts/${src.partId}/indexes/sd/` : null,
   });
 }));

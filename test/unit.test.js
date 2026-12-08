@@ -192,3 +192,19 @@ test('Skip Credits: a credits part is the last only when it runs to the end, wha
   assert.deepEqual(markersOf([{ type: 'intro', startTimeOffset: 0, endTimeOffset: 30000, final: true }], 30000)[0].final, undefined, 'an intro is never final');
   assert.equal(markersOf([{ type: 'credits', startTimeOffset: 1, endTimeOffset: 2, final: true }], 0)[0].final, true, 'no duration: Plex decides');
 });
+
+test("Skip Credits: another copy of the film lends its credits parts when Plex found more in it (Brand New Day's)", () => {
+  const { markersOf } = stream._test;
+  const mk = (type, s, e, final) => ({ type, startTimeOffset: s, endTimeOffset: e, ...(final ? { final: true } : {}) });
+  // Plex's own markers for the two copies on the server
+  const own = [mk('credits', 8134138, 8702376, true)]; // 1080p: one part to the end
+  const uhd = { duration: 8700640, Media: [{ duration: 8700693 }], Marker: [mk('credits', 8270614, 8670614), mk('credits', 8688614, 8700683, true)] };
+  const shift = 8702375 - 8700693;
+  assert.deepEqual(markersOf(own, 8702375, [uhd]), [
+    { type: 'credits', start: 8270614 + shift, end: 8670614 + shift },
+    { type: 'credits', start: 8688614 + shift, end: 8700683 + shift, final: true },
+  ], 'the 4K parts, lined up on the end: Skip Credits lands in the scene');
+  assert.deepEqual(markersOf(own, 8702375 + 60000, [uhd]).length, 1, 'another cut (a minute longer): its own');
+  assert.deepEqual(markersOf([], 8702375, [{ Media: [{ duration: 8702000 }], Marker: [mk('intro', 1000, 60000)] }]),
+    [{ type: 'intro', start: 1000, end: 60000 }], 'no intro of its own: the copy\'s, lined up on the start');
+});
