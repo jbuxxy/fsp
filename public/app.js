@@ -1157,9 +1157,8 @@
           u.tracks,
           el('div', { class: 'vol' }, u.muteBtn, IS_TOUCH ? null : volIn))));  // iOS ignores audio.volume
     // A tap anywhere but a control shows or hides the controls. The tap that just showed
-    // them (on press, below) doesn't hide them again on its click.
+    // them (on press, below) never reaches here: it's swallowed so it presses nothing.
     u.ui.addEventListener('click', function (e) {
-      if (Date.now() - (p.uiShownAt || 0) < 600) return;
       if (p.ui.panel && !e.target.closest('button')) return toggleTracks(p); // a tap outside the panel closes it
       if (!e.target.closest('button, a, input, .scrub, .seg, .vol')) toggleUI(p);
     });
@@ -1201,8 +1200,17 @@
     if (p.ui.ui.classList.contains('off')) showUI(p);
     else if (p.playing) { clearTimeout(p.uiTimer); p.ui.ui.classList.add('off'); }
   }
+  // A press while the controls are hidden only wakes them: the tap mustn't also press
+  // whatever control appears under the finger (the tap finishes after they show).
   document.addEventListener('pointerdown', function () {
-    if (P && P.ui.ui.classList.contains('off')) { P.uiShownAt = Date.now(); showUI(P); }
+    if (!P) return;
+    P.wakeTap = P.ui.ui.classList.contains('off');
+    if (P.wakeTap) showUI(P);
+  }, true);
+  document.addEventListener('click', function (e) {
+    if (!P || !P.wakeTap) return;
+    P.wakeTap = false;
+    if (P.ui.ui.contains(e.target)) { e.preventDefault(); e.stopPropagation(); }
   }, true);
 
   // Back after the phone was locked (or the page away) for a while: iOS hands the sound
