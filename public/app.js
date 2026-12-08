@@ -336,8 +336,12 @@
     viewEl.replaceWith(v);
     viewEl = v;
     window.scrollTo(0, 0);
+    refreshProgress = null;
     return v;
   }
+  // What the view on screen redraws when the player closes over it: progress changed
+  // (Continue Watching, Resume from…), and the view behind the player was kept as it was.
+  var refreshProgress = null;
 
   // Plex Home profiles: fetched once the app opens (plex.tv takes a moment), kept for the menu
   var profilesCache = null, profilesP = null;
@@ -614,16 +618,20 @@
 
     heroSlot.appendChild(el('div', { class: 'hero sk', style: 'min-height:300px' }));
     var homeRows = api('/api/home');
-    api('/api/continue').then(function (list) {
-      heroSlot.innerHTML = '';
-      // Nothing to pick up: what's new, in turn.
-      if (!list.length) return homeRows.then(function (r) { featured(heroSlot, r.hubs); }).catch(noop);
-      heroSlot.appendChild(hero(list[0]));
-      if (list.length > 1) {
-        railSlot.appendChild(el('div', { class: 'section-title' }, 'Continue watching'));
-        railSlot.appendChild(el('div', { class: 'rail' }, list.slice(1).map(wideCard)));
-      }
-    }).catch(function () { heroSlot.innerHTML = ''; });
+    function loadContinue() {
+      return api('/api/continue').then(function (list) {
+        heroSlot.innerHTML = ''; railSlot.innerHTML = '';
+        // Nothing to pick up: what's new, in turn.
+        if (!list.length) return homeRows.then(function (r) { featured(heroSlot, r.hubs); }).catch(noop);
+        heroSlot.appendChild(hero(list[0]));
+        if (list.length > 1) {
+          railSlot.appendChild(el('div', { class: 'section-title' }, 'Continue watching'));
+          railSlot.appendChild(el('div', { class: 'rail' }, list.slice(1).map(wideCard)));
+        }
+      }).catch(function () { if (heroSlot.querySelector('.sk')) heroSlot.innerHTML = ''; });
+    }
+    loadContinue();
+    refreshProgress = loadContinue;
 
     // Plex's own home rows: Recently Added, Recently Released, seasonal picks, collections…
     add(hubsSlot, skeletonRail());
@@ -823,6 +831,14 @@
     var v = setView();
     v.appendChild(el('div', { class: 'detail' }, backBtn(), el('div', { class: 'd-wrap' },
       el('div', { class: 'd-poster sk' }), el('div', { class: 'd-info' }, el('div', { class: 'sk', style: 'height:60px;width:60%' })))));
+    refreshProgress = function () {
+      return api('/api/item/' + id).then(function (m) {
+        if (viewEl !== v) return;
+        var y = window.scrollY;
+        renderItem(v, m);
+        window.scrollTo(0, y);
+      }).catch(noop);
+    };
     api('/api/item/' + id).then(function (m) { renderItem(v, m); }).catch(function (e) {
       v.innerHTML = '';
       v.appendChild(el('div', { class: 'detail' }, backBtn(), el('h2', { text: "Couldn't load that title" }), el('div', { class: 'sub', text: e.message })));
@@ -1631,9 +1647,11 @@
     if (!p.info || p.pre) return;
     p.reported = Date.now();
     var pos = posOverride != null ? posOverride : position(p);
-    api('/api/progress', { method: 'POST', keepalive: true, body: {
+    var sent = api('/api/progress', { method: 'POST', keepalive: true, body: {
       id: p.id, state: state, time: Math.round(pos * 1000), duration: p.info.duration, device: DEVICE
     } }).catch(noop);
+    if (state === 'stopped') p.stopped = sent; // the view behind redraws once Plex has it
+    return sent;
   }
 
   function togglePlay(p) {
@@ -1805,6 +1823,7 @@
     if (!p.ended) report(p, 'stopped', pos);
     p.ui.root.remove();
     document.body.style.overflow = '';
+    return p.stopped || Promise.resolve();
   }
 
   // ---------- car note ----------
@@ -1915,7 +1934,7 @@
     var qi = h.indexOf('?');
     var path = (qi >= 0 ? h.slice(0, qi) : h).split('/');
     var params = new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : '');
-    if (path[0] !== 'play') closePlayer();
+    var closed = path[0] !== 'play' ? closePlayer() : null;
     [].forEach.call(document.querySelectorAll('.scrim'), function (x) { x.remove(); }); // close the account menu
     if (!me) return;
     var key = path[0] === 'play' ? lastView : h;
@@ -1923,7 +1942,11 @@
       if (!lastView) { lastView = ''; viewHome(); } // deep link: give the player something behind it
       return openPlayer(path[1], parseFloat(params.get('t')) || 0, params.get('ask') === '1');
     }
-    if (key === lastView && viewEl && viewEl.childNodes.length) return; // returning from the player
+    if (key === lastView && viewEl && viewEl.childNodes.length) { // returning from the player
+      var redraw = refreshProgress;
+      if (closed && redraw) closed.then(function () { redraw(); });
+      return;
+    }
     lastView = key;
     if (path[0] === 'item' && path[1]) return viewItem(path[1]);
     if (path[0] === 'search') return viewSearch(params.get('q') || '');
