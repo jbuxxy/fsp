@@ -173,7 +173,13 @@ async function visibleSections(token) {
 async function lighterTwin(token, item, maxHeight = 1080) {
   const tallest = Math.max(0, ...(item.Media || []).map((x) => x.height || 0));
   if (tallest <= maxHeight || !item.guid) return item;
-  const twins = await copiesOf(token, item);
+  let found = [];
+  try {
+    found = items(await plex.pms(`/library/all?${new URLSearchParams({ guid: item.guid })}`, token));
+  } catch (e) {
+    return item;
+  }
+  const twins = await Promise.all(found.filter((t) => t.ratingKey !== item.ratingKey).map((t) => getItem(token, t.ratingKey).catch(() => null)));
   let best = item;
   let bestH = tallest;
   for (const full of twins) {
@@ -181,19 +187,6 @@ async function lighterTwin(token, item, maxHeight = 1080) {
     if (full && h && h < bestH) { best = full; bestH = h; }
   }
   return best;
-}
-
-// The same title in the other libraries (a "4K Movies" next to "Movies"), with their markers.
-async function copiesOf(token, item) {
-  if (!item.guid || item.type !== 'movie') return [];
-  let found = [];
-  try {
-    found = items(await plex.pms(`/library/all?${new URLSearchParams({ guid: item.guid })}`, token));
-  } catch (e) {
-    return [];
-  }
-  const full = await Promise.all(found.filter((t) => t.ratingKey !== item.ratingKey).map((t) => getItem(token, t.ratingKey).catch(() => null)));
-  return full.filter(Boolean);
 }
 
 router.get('/sections', wrap(async (req, res) => {
@@ -348,4 +341,4 @@ router.get('/thumb', wrap(async (req, res) => {
   Readable.fromWeb(r.body).pipe(res);
 }));
 
-module.exports = { router, getItem, nextEpisode, preroll, lighterTwin, copiesOf, slim, isKey, visibleSections, PLAYABLE };
+module.exports = { router, getItem, nextEpisode, preroll, lighterTwin, slim, isKey, visibleSections, PLAYABLE };
