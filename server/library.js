@@ -147,6 +147,15 @@ async function loadContent(token, id) {
   return out;
 }
 
+// Fill the library caches straight after a start (with the owner's token, which sees
+// every library), so the first person to open Home or the drawer after a restart doesn't
+// wait the ~5 s it takes to read every library.
+async function warmLibraries(token) {
+  const all = await videoSections(token);
+  await Promise.all(all.map((s) => sectionContent(token, s.id).catch(() => null)));
+  return all.length;
+}
+
 // The libraries worth showing this person: not empty, and not a higher-resolution copy
 // of another library they can see (every title there also exists elsewhere, smaller,
 // like a "4K Movies" next to "Movies"). Checked again hourly, so a 4K-only title
@@ -349,4 +358,4 @@ router.get('/thumb', wrap(async (req, res) => {
   Readable.fromWeb(r.body).pipe(res);
 }));
 
-module.exports = { router, getItem, nextEpisode, preroll, lighterTwin, slim, isKey, visibleSections, PLAYABLE };
+module.exports = { router, warmLibraries, getItem, nextEpisode, preroll, lighterTwin, slim, isKey, visibleSections, PLAYABLE };

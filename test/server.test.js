@@ -363,6 +363,12 @@ test('a library page: sorted, filtered, its genres and where each letter starts'
   assert.deepEqual(secs.map((x) => x.size), [2, 1], 'how many titles each has');
 });
 
+test('after a start, the libraries are read ahead with the owner\'s token', async (t) => {
+  const { plex } = await setup(t, { env: { WARM_LIBRARIES: '1' } });
+  for (let i = 0; i < 50 && !('/library/sections/1/all' in plex.queries); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok('/library/sections/1/all' in plex.queries, 'library 1 read without anyone asking');
+});
+
 test('Plex Home profiles: listed, a PIN to switch, then this session is that profile', async (t) => {
   const { srv } = await setup(t);
   const owner = { cookie: srv.cookie.owner };

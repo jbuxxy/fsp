@@ -469,7 +469,27 @@
     }
     function onKey(e) { if (e.key === 'Escape') close(); }
     document.addEventListener('keydown', onKey);
-    allSections().then(function (secs) {
+    load();
+    scrim.appendChild(drawer);
+    document.body.appendChild(scrim);
+
+    // Placeholder rows until the libraries arrive (slow after a server restart), and a
+    // way to try again if they don't.
+    function load() {
+      while (list.childNodes.length > 1) list.removeChild(list.lastChild);
+      var wait = el('div');
+      for (var i = 0; i < 4; i++) wait.appendChild(el('div', { class: 'sk', style: 'height:52px;margin:6px 4px 12px' }));
+      list.appendChild(wait);
+      allSections().then(function (secs) {
+        wait.remove();
+        fill(secs);
+      }).catch(function () {
+        wait.remove();
+        list.appendChild(el('div', { class: 'sub', style: 'padding:8px 14px 14px', text: "Couldn't load the libraries." }));
+        list.appendChild(el('button', { class: 'btn btn-glass', style: 'margin:0 14px', onclick: load }, 'Try again'));
+      });
+    }
+    function fill(secs) {
       if (!secs.length) list.appendChild(el('div', { class: 'sub', style: 'padding:8px 14px', text: 'No libraries shared with you yet.' }));
       secs.forEach(function (sec) {
         var href = '#/lib/' + sec.id;
@@ -487,10 +507,8 @@
           list.appendChild(el('a', { class: 'd-link' + (here === href ? ' on' : ''), href: href, onclick: close },
             icon('playlist'), el('span', { text: pl.title }), el('i', { class: 'chev' }, icon('chev'))));
         });
-      });
-    }).catch(function (e) { toast(e.message); });
-    scrim.appendChild(drawer);
-    document.body.appendChild(scrim);
+      }).catch(noop); // the libraries are there; playlists can wait for next time
+    }
   }
 
   // ---------- a library ----------

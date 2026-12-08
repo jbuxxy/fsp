@@ -214,6 +214,13 @@ async function onListening() {
   if (store.state.owner) console.log(`Claimed by ${store.state.owner.username}`);
   else console.log('Unclaimed: the Plex server owner\'s first sign-in will claim FSP.');
   console.log(`Frunk Watch Party partner API: ${partner.enabled() ? 'on' : 'off (no PARTNER_SECRET)'}`);
+  const owner = Object.values(store.sessions).find((s) => s && s.isOwner && s.serverToken);
+  if (owner && process.env.WARM_LIBRARIES !== '0') {
+    const t0 = Date.now();
+    library.warmLibraries(owner.serverToken)
+      .then((n) => console.log(`Libraries read in ${((Date.now() - t0) / 1000).toFixed(1)}s (${n})`))
+      .catch((e) => console.error(`Couldn't read the libraries ahead: ${e.message}`));
+  }
 }
 
 function shutdown() {

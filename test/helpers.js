@@ -147,6 +147,7 @@ async function startFsp(plex, { env = {}, claimed = true, sessions = ['owner', '
       PLEX_URL: plex.url, PLEX_TV_URL: `${plex.url}/tv`,
       PARTNER_SECRET: SECRET, HWACCEL: 'vaapi', MAX_STREAMS: '6',
       FAKE_FFMPEG_LOG: log,
+      WARM_LIBRARIES: '0', // tests check Plex's last query; the start-up read would race them
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
