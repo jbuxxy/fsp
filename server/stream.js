@@ -320,16 +320,20 @@ function codecArgs(src, q, hw, codec) {
 // Sound a car hears over road noise: films are mixed for cinemas (wide dynamics, quiet
 // dialogue), and folding 5.1 to stereo turns the centre (the dialogue) down 3 dB more.
 // Folded with the centre at full level and the surrounds lower, then each title is brought
-// to the same level (loudness.js measures it: a gain before the compressor), a compressor
-// lifts quiet passages and a limiter keeps the peaks clean. Boost comes out near -14 LUFS,
-// the level of the car's own music, whatever the film's own mix (The Batman, Top Gun and
-// Toy Story within about 1.5 LU of it), true peak about -1 dBFS. No lookahead to
-// speak of (5 ms), so it doesn't delay the start the way loudnorm or dynaudnorm would.
+// to the same level (loudness.js measures it: a gain before the compressor). Boost then
+// rides the level like a radio station: a slow compressor (low threshold, gentle ratio)
+// lifts the quiet scenes, a fast one evens out the rest, and a limiter keeps the peaks
+// clean. It comes out near -14 LUFS, the level of the car's own music, and stays there:
+// measured 2026-12-12 on Dune, Inside Out, Glass Onion and Batman Begins, the median moment
+// -13.5 to -14 and the quietest quarter within 1.5 LU of it (one compressor alone left that
+// quarter at -18 to -20, which is what sounded quiet before the music came back).
+// acompressor's makeup is a factor, not dB (8 is +18 dB). No lookahead to speak of
+// (5 ms), so it doesn't delay the start the way loudnorm or dynaudnorm would.
 // Night: quiet passages near Boost's, the loud ones tamed, for quiet passengers.
 // sound: 0 the film's own mix (no gain), 1 boost, 2 night.
 const FOLD = loudness.FOLD;
 const SOUND = {
-  1: 'acompressor=threshold=-30dB:ratio=3:attack=20:release=300:makeup=6.5,alimiter=limit=0.8:attack=5:release=80:level=disabled',
+  1: 'acompressor=threshold=-42dB:ratio=2:attack=200:release=1500:makeup=8,acompressor=threshold=-28dB:ratio=4:attack=15:release=250:makeup=5,alimiter=limit=0.8:attack=5:release=80:level=disabled',
   2: 'acompressor=threshold=-36dB:ratio=6:attack=10:release=250:makeup=10,alimiter=limit=0.8:attack=5:release=80:level=disabled',
 };
 // A title not measured yet: the gain a typical film needs (its median moment about -27).
