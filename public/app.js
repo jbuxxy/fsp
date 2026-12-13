@@ -1255,10 +1255,23 @@
 
   function setIcon(btn, name) { btn.replaceChild(icon(name), btn.firstChild); }
 
+  // While it plays, the controls fade after 4.5 s without a touch; with the sound or
+  // subtitles panel open, after 8 s, and the panel fades with them (in the car nobody
+  // wants to reach over to close it).
   function showUI(p) {
     p.ui.ui.classList.remove('off');
     clearTimeout(p.uiTimer);
-    if (p.playing) p.uiTimer = setTimeout(function () { if (p.playing && !p.dragging && !p.ui.panel) p.ui.ui.classList.add('off'); }, 4500);
+    if (p.playing) p.uiTimer = setTimeout(function () { fadeUI(p); }, p.ui.panel ? 8000 : 4500);
+  }
+  function fadeUI(p) {
+    if (!p.playing || p.dragging) return;
+    var panel = p.ui.panel;
+    if (panel) {
+      p.ui.panel = null; p.ui.panelKind = null;
+      panel.classList.add('off');
+      setTimeout(function () { panel.remove(); }, 300);
+    }
+    p.ui.ui.classList.add('off');
   }
   function toggleUI(p) {
     if (p.ui.ui.classList.contains('off')) showUI(p);
@@ -1269,7 +1282,7 @@
   document.addEventListener('pointerdown', function () {
     if (!P) return;
     P.wakeTap = P.ui.ui.classList.contains('off');
-    if (P.wakeTap) showUI(P);
+    showUI(P); // woken, or kept a while longer: any touch restarts the fade
   }, true);
   document.addEventListener('click', function (e) {
     if (!P || !P.wakeTap) return;
@@ -1594,8 +1607,6 @@
     var u = p.ui, was = u.panelKind;
     if (u.panel) { u.panel.remove(); u.panel = null; u.panelKind = null; if (!kind || kind === was) return; }
     if (!p.info) return;
-    showUI(p);
-    clearTimeout(p.uiTimer); // open: the controls stay
     function section(title, rows) { return rows ? el('div', { class: 'tp-sec' }, el('div', { class: 'd-label', text: title }), rows) : null; }
     function choice(label, on, fn) {
       // Picked: drawn again (closed and opened) to move the tick.
@@ -1637,6 +1648,7 @@
         el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: function (e) { e.stopPropagation(); toggleTracks(p); } }, icon('close')))].concat(body));
     u.panelKind = kind;
     u.stage.appendChild(u.panel);
+    showUI(p); // after it's open: the longer wait
   }
 
   // Subtitles: the track's cues, fetched once per title and track, drawn over the picture.
