@@ -9,9 +9,9 @@
 const { spawn } = require('child_process');
 const store = require('./store');
 
-// The gain before the compressor brings the median to this; Boost's and Night's makeup
-// then put it where it should be (calibrated on three films: The Batman -34.3, Top Gun
-// -27.1, Toy Story -21.6; within 2 dB of the gain that put each at -14).
+// The gain before the compressors brings every title's median to this, so the compressors
+// see the same input whatever the mix (The Batman -34.3, Top Gun -27.1, Toy Story -21.6
+// all start from -27). Where each mode then ends up is stream.js's SOUND level.
 const TARGET = -27;
 const MAX_UP = 15; // dB: nothing louder than this from a near-silent track
 const MAX_DOWN = -10;

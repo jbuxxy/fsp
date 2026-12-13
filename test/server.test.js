@@ -340,9 +340,15 @@ test('the sound: boost by default, night, the film\'s mix; a sound track picked 
     return streams(srv).at(-1);
   };
   const af = (a) => (a.includes('-af') ? a[a.indexOf('-af') + 1] : null);
-  assert.match(af(await run('')), /,volume=0dB,acompressor=threshold=-42dB:ratio=2:.*makeup=8,acompressor=/, 'not measured yet: a typical film\'s gain');
-  assert.match(af(await run('&sound=2')), /ratio=6:.*makeup=10/);
+  assert.match(af(await run('')), /,volume=0dB,acompressor=threshold=-42dB:ratio=2:.*makeup=8,acompressor=.*makeup=5,volume=2\.3dB,alimiter=limit=0\.63:/, 'not measured yet: a typical film\'s gain');
+  assert.match(af(await run('&sound=2')), /ratio=12:.*makeup=8,volume=0dB,alimiter=limit=0\.35:/);
   assert.equal(af(await run('&sound=0')), null);
+  // The Level trim: on the level stage, whole dB, -6 to 6; nothing on the film's mix.
+  assert.match(af(await run('&trim=2')), /,volume=4\.3dB,alimiter/);
+  assert.match(af(await run('&sound=2&trim=-3')), /,volume=-3dB,alimiter/);
+  assert.match(af(await run('&trim=40')), /,volume=8\.3dB,alimiter/);
+  assert.match(af(await run('&trim=abc')), /,volume=2\.3dB,alimiter/);
+  assert.equal(af(await run('&sound=0&trim=4')), null);
   const maps = (a) => a.filter((x, i) => a[i - 1] === '-map');
   assert.deepEqual(maps(await run('&audio=3')), ['0:V:0', '0:3']);
   assert.deepEqual(maps(await run('&audio=9')), ['0:V:0', '0:1'], 'not a track this title has');

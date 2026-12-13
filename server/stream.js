@@ -272,7 +272,7 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   }
   const device = await forwardable(src, session.serverToken, opts.device || null);
   if (!sink.open()) return release(sid, null);
-  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound, device);
+  const args = (hw) => videoArgs(src, session.serverToken, offset, q, hw, opts.audio, codec, opts.buffer || 0, opts.sound == null ? 1 : opts.sound, device, opts.trim || 0);
   pipeVideo(sink, sid, id, args(useHw), useHw && (() => args(false)));
 }
 
@@ -320,34 +320,49 @@ function codecArgs(src, q, hw, codec) {
 // Sound a car hears over road noise: films are mixed for cinemas (wide dynamics, quiet
 // dialogue), and folding 5.1 to stereo turns the centre (the dialogue) down 3 dB more.
 // Folded with the centre at full level and the surrounds lower, then each title is brought
-// to the same level (loudness.js measures it: a gain before the compressor). Boost then
-// rides the level like a radio station: a slow compressor (low threshold, gentle ratio)
-// lifts the quiet scenes, a fast one evens out the rest, and a limiter keeps the peaks
-// clean. It comes out near -14 LUFS, the level of the car's own music, and stays there:
-// measured 2026-12-12 on Dune, Inside Out, Glass Onion and Batman Begins, the median moment
-// -13.5 to -14 and the quietest quarter within 1.5 LU of it (one compressor alone left that
-// quarter at -18 to -20, which is what sounded quiet before the music came back).
+// to the same level (loudness.js measures it: a gain before the compressors). Each mode is
+// a shape (compressors) then a level (a volume stage, plus the listener's Level trim) then
+// a limiter: the level is one number per mode, not the compressors' makeup.
+// Boost rides the level like a radio station: a slow compressor (low threshold, gentle
+// ratio) lifts the quiet scenes, a fast one evens out the rest. Median moment -12 LUFS,
+// the quietest quarter within 1.5 LU of it, true peak about -1.2 dBFS (five films and a TV
+// episode, 2026-12-12; the limiter at 0.8 let true peaks reach +0.9 at this level). That's a
+// little over Spotify's -14: dialogue sounds quieter than music at the same LUFS in a moving
+// car. The car's speakers settle it: the Level trim, set by ear against the car's music.
+// Night, for sleeping passengers: 8 dB under Boost (median -20) and flat, so nothing jumps
+// out: the loudest moments (3 s windows) 1.6-2.9 LU above it (a harder compressor only
+// took 0.3 off), the quietest tenth within 2 LU below, and a limiter at -9 dBFS for the rest.
 // acompressor's makeup is a factor, not dB (8 is +18 dB). No lookahead to speak of
 // (5 ms), so it doesn't delay the start the way loudnorm or dynaudnorm would.
-// Night: quiet passages near Boost's, the loud ones tamed, for quiet passengers.
-// sound: 0 the film's own mix (no gain), 1 boost, 2 night.
+// sound: 0 the film's own mix (no gain, no trim), 1 boost, 2 night.
 const FOLD = loudness.FOLD;
+const RIDE = 'acompressor=threshold=-42dB:ratio=2:attack=200:release=1500:makeup=8';
 const SOUND = {
-  1: 'acompressor=threshold=-42dB:ratio=2:attack=200:release=1500:makeup=8,acompressor=threshold=-28dB:ratio=4:attack=15:release=250:makeup=5,alimiter=limit=0.8:attack=5:release=80:level=disabled',
-  2: 'acompressor=threshold=-36dB:ratio=6:attack=10:release=250:makeup=10,alimiter=limit=0.8:attack=5:release=80:level=disabled',
+  1: { shape: `${RIDE},acompressor=threshold=-28dB:ratio=4:attack=15:release=250:makeup=5`, level: 2.3,
+    limit: 'alimiter=limit=0.63:attack=5:release=80:level=disabled' },
+  2: { shape: `${RIDE},acompressor=threshold=-36dB:ratio=12:attack=3:release=200:makeup=8`, level: 0,
+    limit: 'alimiter=limit=0.35:attack=2:release=60:level=disabled' },
 };
 // A title not measured yet: the gain a typical film needs (its median moment about -27).
 const UNMEASURED_GAIN = 0;
-function soundFilter(sound, gain) {
-  if (!SOUND[sound]) return null;
-  return `${FOLD},volume=${gain == null ? UNMEASURED_GAIN : gain}dB,${SOUND[sound]}`;
+const TRIM_MAX = 6; // dB either way
+function soundFilter(sound, gain, trim = 0) {
+  const m = SOUND[sound];
+  if (!m) return null;
+  const level = Math.round((m.level + trimOf(trim)) * 10) / 10;
+  return `${FOLD},volume=${gain == null ? UNMEASURED_GAIN : gain}dB,${m.shape},volume=${level}dB,${m.limit}`;
 }
+const trimOf = (v) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(TRIM_MAX, Math.max(-TRIM_MAX, n)) : 0;
+};
 const soundOf = (v) => (v === '0' || v === '2' ? Number(v) : 1);
 
 // buffer: seconds to send at once at the start (as fast as the iGPU encodes them), then
 // real time, staying that far ahead: a car with that much in hand rides out a dead zone.
 // 0: real time from the start (a Watch Party's live stream). sound: SOUND's key, or 0.
-function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0, sound = 1, device = null) {
+// trim: the listener's Level trim in dB (Boost and Night only).
+function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', buffer = 0, sound = 1, device = null, trim = 0) {
   const c = codecArgs(src, q, hw, codec);
   return [
     ...c.device,
@@ -355,7 +370,7 @@ function videoArgs(src, token, offset, q, hw, audio = false, codec = 'mpeg1', bu
     ...inputArgs(src, token, offset, device),
     '-map', '0:V:0', '-sn', '-dn', // capital V skips cover-art "video" streams
     ...(audio
-      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(SOUND[sound] ? ['-af', soundFilter(sound, src.gain)] : []),
+      ? ['-map', src.audioIndex != null ? `0:${src.audioIndex}` : '0:a:0', ...(SOUND[sound] ? ['-af', soundFilter(sound, src.gain, trim)] : []),
         '-c:a', 'mp2', '-b:a', '192k', '-ar', '44100', '-ac', '2']
       : ['-an']),
     // Frames are dropped to the output rate first, so nothing after works on extras.
@@ -445,14 +460,15 @@ const wrap = (fn) => (req, res) =>
 
 const router = express.Router();
 
-// The player's video, sound included: /api/video?id=&q=&codec=&offset=&sound=&audio=
-// (sound: 0 the film's mix, 1 boost, 2 night; audio: a sound track's index).
+// The player's video, sound included: /api/video?id=&q=&codec=&offset=&sound=&trim=&audio=
+// (sound: 0 the film's mix, 1 boost, 2 night; trim: the Level trim in dB, -6 to 6;
+// audio: a sound track's index).
 router.get('/video', wrap(async (req, res) => {
   if (!auth.sameOrigin(req)) return res.status(403).json({ error: 'Bad origin' });
   if (!library.isKey(req.query.id)) return res.status(400).json({ error: 'Bad id' });
   const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
   await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
-    { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null,
+    { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), trim: trimOf(req.query.trim), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null,
       device: plex.cleanDevice({ id: req.query.device, name: req.query.dname }, req.ip) });
 }));
 

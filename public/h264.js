@@ -394,6 +394,7 @@
       due: s.player && s.player.video && s.player.video.due ? s.player.video.due() : null,
       decodeMs: s.player && s.player.video && s.player.video.decodeTime != null ? Math.round(s.player.video.decodeTime * 1000) : null,
       clockStalled: s.player && s.player.clockStalled ? 1 : 0,
+      soundMode: s.soundMode, trim: s.trim, // film 0, boost 1, night 2; the Level trim in dB
     };
   }
 

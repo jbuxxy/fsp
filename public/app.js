@@ -1042,6 +1042,8 @@
       jsm: null, canvas: null, ui: {}, native: NATIVE,
       // The car's sound (the server's SOUND): 0 the film's mix, 1 dialogue boosted, 2 night.
       sound: store('pd_sound') ? Number(store('pd_sound')) : store('pd_boost') === '0' ? 0 : 1,
+      // The Level trim (dB, -6 to 6) on Boost and Night: set once by ear against the car's music.
+      trim: Math.max(-6, Math.min(6, Math.round(Number(store('pd_trim')) || 0))),
       audio: null, subs: null, sub: null // a sound track picked here; subtitles: cues, track
     };
     buildPlayer(p);
@@ -1452,7 +1454,7 @@
     // Seconds of video FSP sends ahead: a car on patchy mobile data rides out a dead zone
     // that long. Less on older cars, which have less memory to spare.
     var buffer = p.bufferS = H264.carTier() === 'new' ? 60 : 20;
-    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer + '&sound=' + p.sound + (p.audio != null ? '&audio=' + p.audio : '') + '&device=' + DEVICE.id + '&dname=' + DEVICE.name; };
+    var at = function (s) { return '/api/video?id=' + p.id + '&q=' + p.q + '&codec=' + p.codec + '&offset=' + s.toFixed(3) + '&buffer=' + buffer + '&sound=' + p.sound + '&trim=' + p.trim + (p.audio != null ? '&audio=' + p.audio : '') + '&device=' + DEVICE.id + '&dname=' + DEVICE.name; };
     var url = at(v);
     p.fpsCount = 0; p.fpsAt = Date.now();
     p.noteStart = 0;
@@ -1602,7 +1604,7 @@
   // The panels: 'sound' (film / boost / night, and the title's sound tracks) or 'subs' (its
   // subtitles). Sound and track changes restart the stream where it is; subtitles don't.
   // Its own button again (or no kind: a tap outside) closes it; the other button swaps it.
-  var SOUND_NOTES = ['The film\'s own mix', 'Dialogue lifted, quiet parts louder', 'Even quieter loud parts, for quiet passengers'];
+  var SOUND_NOTES = ['The film\'s own mix', 'Dialogue lifted, quiet parts louder', 'Much quieter and even: nothing jumps out, for sleeping passengers'];
   function toggleTracks(p, kind) {
     var u = p.ui, was = u.panelKind;
     if (u.panel) { u.panel.remove(); u.panel = null; u.panelKind = null; if (!kind || kind === was) return; }
@@ -1620,9 +1622,33 @@
         [].forEach.call(this.parentNode.children, function (b) { b.classList.remove('on'); });
         this.classList.add('on');
         note.textContent = SOUND_NOTES[p.sound];
+        drawTrim();
         if (p.playing) start(p, position(p));
       } }, c[0]);
     }));
+    // Level: Boost and Night a little louder or quieter, to match the car's music by ear.
+    // Taps in a row restart the stream once, after the last.
+    var trimLabel = el('span', { class: 'tp-trim-v' });
+    function drawTrim() {
+      trimLabel.textContent = p.sound === 0 ? 'Film plays as mixed' : (p.trim > 0 ? '+' : '') + p.trim + ' dB';
+      trimRow.classList.toggle('dim', p.sound === 0);
+    }
+    function nudge(d) {
+      return function (e) {
+        e.stopPropagation();
+        if (p.sound === 0) return;
+        var t = Math.max(-6, Math.min(6, p.trim + d));
+        if (t === p.trim) return;
+        p.trim = t; store('pd_trim', String(t));
+        drawTrim();
+        clearTimeout(p.trimTimer);
+        p.trimTimer = setTimeout(function () { if (p.playing) start(p, position(p)); }, 900);
+      };
+    }
+    var trimRow = p.native ? null : el('div', { class: 'seg tp-seg tp-trim' },
+      el('button', { 'aria-label': 'Quieter', onclick: nudge(-1) }, '\u2212'), trimLabel,
+      el('button', { 'aria-label': 'Louder', onclick: nudge(1) }, '+'));
+    if (trimRow) drawTrim();
     var audios = p.info.audios || [];
     var cur = p.audio != null ? p.audio : (audios.filter(function (a) { return a.selected; })[0] || {}).id;
     var tracks = !p.native && audios.length > 1 ? el('div', null, audios.map(function (a) {
@@ -1641,7 +1667,7 @@
     }), el('div', { class: 'tp-note', text: 'Foreign-language lines, in your sound track\'s language, even with subtitles off' })) : null;
     var note = el('div', { class: 'tp-note', text: SOUND_NOTES[p.sound] });
     var body = kind === 'sound'
-      ? [section('Mode', sound && el('div', null, sound, note)), section('Sound track', tracks)]
+      ? [section('Mode', sound && el('div', null, sound, note)), section('Level', trimRow), section('Sound track', tracks)]
       : [subs || el('div', { class: 'tp-note', text: 'No text subtitles for this title.' })];
     u.panel = el('div', { class: 'p-panel', onclick: function (e) { e.stopPropagation(); } },
       [el('div', { class: 'tp-head' }, el('b', { text: kind === 'sound' ? 'Sound' : 'Subtitles' }),
@@ -1896,7 +1922,7 @@
     if (!p) return;
     P = null;
     var pos = position(p);
-    clearInterval(p.tick); clearTimeout(p.uiTimer); clearTimeout(p.seekTimer); clearTimeout(p.levelTimer); clearInterval(p.nextTimer);
+    clearInterval(p.tick); clearTimeout(p.uiTimer); clearTimeout(p.seekTimer); clearTimeout(p.levelTimer); clearTimeout(p.trimTimer); clearInterval(p.nextTimer);
     keepAwake(false);
     document.removeEventListener('keydown', p.keys);
     stopStreams(p, false);
@@ -1922,7 +1948,7 @@
     // After the first minute of each title, at most every 20 minutes (the Car check page
     // then shows what a car is playing now, and how it's going).
     if (why === 'first minute' && Date.now() - (Number(store('pd_carnote')) || 0) < 20 * 60 * 1000) return;
-    var note = H264.carNote(why, { codec: p.codec, backend: p.backend, q: p.q, fps: p.info.fps, frames: p.frames, since: p.noteStart, player: p.jsm, title: p.info.title });
+    var note = H264.carNote(why, { codec: p.codec, backend: p.backend, q: p.q, fps: p.info.fps, frames: p.frames, since: p.noteStart, player: p.jsm, title: p.info.title, soundMode: p.sound, trim: p.trim });
     fetch('/api/probe-report', { method: 'POST', body: JSON.stringify(note), credentials: 'same-origin', keepalive: true }).catch(noop);
     if (why === 'first minute') store('pd_carnote', String(Date.now()));
   }
