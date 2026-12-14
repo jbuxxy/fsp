@@ -426,8 +426,16 @@
   // sound, so a longer queue costs nothing in sync.
   var MAX_AUDIO_LAG = 4; // room for the cushion at its largest, plus a burst
   var SOUND_AHEAD = 5; // with a buffer: seconds of sound decoded ahead, the rest kept compressed
+  // The stream's sound is 44.1 kHz (server/stream.js). In a context at the device's own
+  // rate (48 kHz on most cars and phones) each ~26 ms piece was resampled on its own, and
+  // about one join in 25 clicked. A context at the stream's rate is resampled once, as one
+  // signal, on its way to the device. (JSMpeg makes its own when this one can't be made.)
+  var STREAM_RATE = 44100;
   function cushionSound() {
     var W = window.JSMpeg && window.JSMpeg.AudioOutput && window.JSMpeg.AudioOutput.WebAudio;
+    if (W && !W.CachedContext && window.AudioContext) {
+      try { W.CachedContext = new window.AudioContext({ sampleRate: STREAM_RATE }); } catch (e) { /* older browser */ }
+    }
     if (!W || W.prototype.cushioned) return;
     var play = W.prototype.play;
     W.prototype.play = function () {
