@@ -2164,6 +2164,7 @@
     followBar();
     followCard();
     every();
+    if (m.role) setTimeout(look, 300); // (who's with it, for the player's chip)
   }
 
   // Lines this screen up with the primary: o = { ch, name, pos, paused, at (when heard), lag }.
@@ -2289,7 +2290,17 @@
     var p = P, slot = p && p.ui.followIn;
     if (!slot) return;
     slot.innerHTML = '';
-    if (S.role) return;
+    if (S.role === 'follower') return; // (its card is in the middle)
+    if (S.role === 'primary') {
+      // Leading: which screens follow, and a way to stop (they carry on, on their own)
+      var with_ = S.others.filter(function (x) { return x.joined; });
+      var names = with_.length === 1 ? screenName(with_[0].device) : with_.length ? with_.length + ' Screens' : 'Another Screen';
+      slot.appendChild(el('span', { class: 'pfi-lead' },
+        el('span', { class: 'pfi-dot' }),
+        el('span', { class: 'pfi-long', text: 'In Sync with ' + names }), el('span', { class: 'pfi-short', text: 'In Sync' }),
+        el('button', { class: 'pfi-x', 'aria-label': 'Stop Syncing', onclick: function (e) { e.stopPropagation(); stopFollowing(); toast('Stopped syncing. ' + names + ' plays on by itself.'); } }, icon('close'))));
+      return;
+    }
     var o = S.others.filter(function (x) { return x.ch && !x.paused && !x.joined; })[0];
     if (!o) return;
     slot.appendChild(el('button', { class: 'btn btn-glass', 'aria-label': 'Follow ' + screenName(o.device), onclick: function (e) { e.stopPropagation(); follow(o); } },

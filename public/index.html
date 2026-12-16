@@ -321,6 +321,9 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .follow-card .fc-text span{color:var(--muted); font-size:15px; font-weight:600}
 .p-follow-in .btn{height:52px; padding:0 18px; gap:8px; font-size:16px; white-space:nowrap}
 .p-follow-in .pfi-short{display:none}
+.pfi-lead{display:inline-flex; align-items:center; gap:10px; height:52px; padding:0 6px 0 18px; border-radius:999px; background:rgba(20,20,28,.78); border:1px solid rgba(255,201,77,.35); font-weight:700; font-size:16px; white-space:nowrap; backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px)}
+.pfi-dot{width:10px; height:10px; border-radius:50%; background:var(--gold-2); box-shadow:0 0 10px var(--gold-2)}
+.pfi-x{width:40px; height:40px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:var(--glass-2); font-size:20px}
 .p-ui.following .p-mid > :not(.p-follow){display:none}
 .p-ui.following .scrub{pointer-events:none}
 .p-follow{display:flex; flex-direction:column; align-items:center; gap:14px; max-width:min(640px,calc(100% - 32px)); padding:18px 22px; border-radius:24px; background:rgba(20,20,28,.78); border:1px solid rgba(255,201,77,.35); box-shadow:0 20px 50px -10px #000; backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); text-align:center}
@@ -339,6 +342,8 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
   .p-follow .btn{height:44px; padding:0 10px; font-size:14px; min-width:0}
   .p-follow-in{position:absolute; right:14px; top:calc(max(12px, env(safe-area-inset-top)) + 58px)}
   .p-follow-in .btn{height:40px; padding:0 14px; font-size:15px}
+  .pfi-lead{height:40px; font-size:15px; padding-left:14px; gap:8px}
+  .pfi-x{width:32px; height:32px; font-size:17px}
   .p-follow-in .pfi-long{display:none}
   .p-follow-in .pfi-short{display:inline}
 }
