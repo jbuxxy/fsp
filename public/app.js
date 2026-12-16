@@ -1052,6 +1052,7 @@
     buildPlayer(p);
     applySound(p);
     followBar();
+    playerFollow();
     api('/api/play/' + id + '?q=' + p.q + ((t || 0) < 10 ? '&pre=1' : '')).then(function (info) {
       if (P !== p) return;
       p.info = info;
@@ -1215,7 +1216,7 @@
       el('div', { class: 'p-top' },
         el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: goBack }, icon('back')),
         el('div', { class: 'p-title' }, u.title, u.sub),
-        u.fps, u.pipBtn, u.fsBtn),
+        u.fps, u.followIn = el('span', { class: 'p-follow-in' }), u.pipBtn, u.fsBtn),
       u.mid = el('div', { class: 'p-mid' },
         el('button', { class: 'icon-btn skip', 'aria-label': 'Back 15 seconds', onclick: function () { skip(p, -15); } }, icon('rew'), el('small', { text: '15' })),
         u.playBtn,
@@ -2282,7 +2283,21 @@
   }
 
   // Home's card: the newest of the person's other screens playing, that this one isn't with.
+  // In the player too: a screen on its own (never in a group, or back after its group went
+  // on without it) can follow another that's playing without leaving what it watches.
+  function playerFollow() {
+    var p = P, slot = p && p.ui.followIn;
+    if (!slot) return;
+    slot.innerHTML = '';
+    if (S.role) return;
+    var o = S.others.filter(function (x) { return x.ch && !x.paused && !x.joined; })[0];
+    if (!o) return;
+    slot.appendChild(el('button', { class: 'btn btn-glass', 'aria-label': 'Follow ' + screenName(o.device), onclick: function (e) { e.stopPropagation(); follow(o); } },
+      icon('play'), el('span', { class: 'pfi-long', text: 'Follow ' + screenName(o.device) }), el('span', { class: 'pfi-short', text: 'Follow' })));
+  }
+
   function followCard() {
+    playerFollow();
     var slot = S.slot;
     if (!slot || !slot.isConnected) return;
     slot.innerHTML = '';

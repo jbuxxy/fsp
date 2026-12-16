@@ -209,3 +209,15 @@ test("a remote hears which screens run an older page, and a playing screen stays
   assert.equal(seen.find((o) => o.screen === "tab-cccccccc").outdated, false);
   assert.ok(seen.every((o) => o.behind === 0));
 });
+
+test("a screen put away a while stays in its group (a phone's browser stops its page); one on its own goes", async () => {
+  const s = createScreens({ staleMs: 20, groupStaleMs: 200 });
+  s.report(1, "front-aaaaaaaa", { ch: "10", name: "Film", pos: 5 }, "Tesla");
+  s.follow(1, "phone-bbbbbbbb", "front-aaaaaaaa", "iPhone");
+  s.report(1, "alone-cccccccc", { ch: "11", name: "Other", pos: 5 }, "Mac");
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(s.self(1, "phone-bbbbbbbb").role, "follower");
+  assert.equal(s.others(1, "phone-bbbbbbbb").some((o) => o.screen === "alone-cccccccc"), false);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(s.self(1, "phone-bbbbbbbb").role, null);
+});

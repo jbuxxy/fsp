@@ -22,9 +22,13 @@
 //  - A remote plays nothing itself: it lists every screen that's listening (playing or not)
 //    and sends one of them commands.
 const STALE_MS = 45_000;
+// A screen in a group is kept that long: a phone's browser stops a page it puts away (its
+// reports and its event stream), and coming back to it a few minutes later it should still
+// be in the group, not on its own with no way back in from the player.
+const GROUP_STALE_MS = 15 * 60_000;
 const GONE_MS = 15_000; // a primary's event stream closed this long: the group moves on
 
-function createScreens({ goneMs = GONE_MS } = {}) {
+function createScreens({ goneMs = GONE_MS, staleMs = STALE_MS, groupStaleMs = GROUP_STALE_MS } = {}) {
   const byUser = new Map(); // userId -> Map(screen -> state)
   const groupsOf = new Map(); // userId -> Map(groupId -> { primary, followers: Map(screen -> since) })
   let groupSeq = 0;
@@ -150,7 +154,7 @@ function createScreens({ goneMs = GONE_MS } = {}) {
     if (!m) return;
     for (const [k, s] of [...m]) {
       if (s.streams.size) continue; // listening: still here
-      if (now - s.seen > STALE_MS) {
+      if (now - s.seen > (s.group ? groupStaleMs : staleMs)) {
         if (s.group) {
           const g = groupOf(userId, k);
           if (g && g.primary === k) { g.primary = null; promote(userId, s.group, "gone"); } else leave(userId, k);
