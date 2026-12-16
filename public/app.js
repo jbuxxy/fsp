@@ -1051,6 +1051,7 @@
     p.muted = S.role === 'follower'; // (both screens may play through the same speakers)
     buildPlayer(p);
     applySound(p);
+    followBar();
     api('/api/play/' + id + '?q=' + p.q + ((t || 0) < 10 ? '&pre=1' : '')).then(function (info) {
       if (P !== p) return;
       p.info = info;
@@ -1131,6 +1132,7 @@
     var u = p.ui;
     if (p.jsm) p.jsm.volume = p.muted ? 0 : vol;
     if (u.video) { u.video.volume = vol; u.video.muted = !!p.muted; }
+    if (S.bar) { var fb = S.bar.querySelector('.pf-btns .icon-btn'); if (fb) fb.replaceChildren(icon(p.muted ? 'volOff' : 'vol')); }
     if (u.muteBtn) {
       u.muteBtn.replaceChildren(icon(p.muted || vol === 0 ? 'volOff' : 'vol'));
       u.muteBtn.setAttribute('aria-label', p.muted ? 'Sound On' : 'Mute');
@@ -1214,7 +1216,7 @@
         el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: goBack }, icon('back')),
         el('div', { class: 'p-title' }, u.title, u.sub),
         u.fps, u.pipBtn, u.fsBtn),
-      el('div', { class: 'p-mid' },
+      u.mid = el('div', { class: 'p-mid' },
         el('button', { class: 'icon-btn skip', 'aria-label': 'Back 15 seconds', onclick: function () { skip(p, -15); } }, icon('rew'), el('small', { text: '15' })),
         u.playBtn,
         el('button', { class: 'icon-btn skip', 'aria-label': 'Forward 30 seconds', onclick: function () { skip(p, 30); } }, icon('fwd'), el('small', { text: '30' }))),
@@ -1240,7 +1242,7 @@
       u.video.addEventListener('waiting', function () { if (p.playing) buffering(p, true); });
       u.video.addEventListener('playing', function () { buffering(p, false); u.still.style.backgroundImage = ''; });
       u.video.addEventListener('ended', function () { if (P === p) ended(p); });
-      ['play', 'pause', 'seeked'].forEach(function (ev) { u.video.addEventListener(ev, sayNow); });
+      ['play', 'pause', 'seeked', 'waiting', 'playing'].forEach(function (ev) { u.video.addEventListener(ev, function () { if (S.role === 'primary' || ev !== 'waiting') sayNow(); }); });
       u.video.addEventListener('error', function () {
         if (P === p && !p.hls && u.video.getAttribute('src')) message(p, "Couldn't play this", 'Try again', function () { nStart(p, position(p)); });
       });
@@ -1318,7 +1320,11 @@
     message(p, 'Tap to continue', 'Play', function () { H264.dropSound(); start(p, at); });
   }
 
-  function buffering(p, on) { p.ui.buffer.classList.toggle('hidden', !on); }
+  function buffering(p, on) {
+    if (p.ui.buffer.classList.contains('hidden') === !on) return;
+    p.ui.buffer.classList.toggle('hidden', !on);
+    if (S.role === 'primary') sayNow(); // (followers go by a fresh place, not one carried on through a stall)
+  }
 
   // A quiet hint when the car can't keep up: never switches by itself, one tap to the next
   // quality down (for this session; the car's own pick stays). Slow connection: the buffer
@@ -2139,6 +2145,7 @@
     S.primary = m.role === 'follower' ? m.primary : null;
     if (m.device) S.device = m.device;
     S.restart = null;
+    if (m.role !== 'follower') { S.last = null; if (P && P.ui.video) P.ui.video.playbackRate = 1; }
     if (m.role === 'follower' && was !== 'follower') {
       if (P) { P.muted = true; applySound(P); }
       toast(was === 'primary' ? 'Another screen leads now, so this one follows it, muted.' : 'Following another screen. This one is muted; only the screen it follows has its controls.');
@@ -2161,6 +2168,7 @@
   // Lines this screen up with the primary: o = { ch, name, pos, paused, at (when heard), lag }.
   function followTo(o) {
     if (!o || !o.ch) return;
+    S.last = o;
     var target = (o.pos || 0) + (o.paused ? 0 : (Date.now() - o.at) / 1000 + (o.lag || 0));
     var p = P;
     if (!p || p.id !== String(o.ch)) {
@@ -2185,11 +2193,7 @@
       return;
     }
     if (!p.playing) { S.restart = { at: Date.now() }; asFollow(function () { if (p.native) { p.offset = target; togglePlay(p); } else start(p, target + S.lead); }); return; }
-    if (p.native) {
-      var v = p.ui.video;
-      if (Math.abs(by) > 0.5 && v && v.readyState >= 2 && !v.seeking) v.currentTime = target;
-      return;
-    }
+    if (p.native) return drift();
     if (!p.frames) return; // (a start still under way)
     var last = S.restart;
     if (last && Date.now() - last.at < 30000) {
@@ -2202,6 +2206,20 @@
     S.restart = { at: Date.now() };
     asFollow(function () { start(p, target + S.lead); });
   }
+
+  // A phone or computer following: every second, from the primary's last known place carried
+  // on by the clock. Off by more than 3 s (a stall, a lost connection): it jumps there. Less:
+  // it plays up to 10% faster or slower until it's back within 0.15 s, which nobody notices
+  // (the sound keeps its pitch), rather than jumping every time it drifts.
+  function drift() {
+    var p = P, o = S.last, v = p && p.native && p.ui.video;
+    if (!v || !o || S.role !== 'follower' || p.id !== String(o.ch)) return;
+    if (o.paused || !p.playing || v.paused || v.readyState < 3 || v.seeking) { v.playbackRate = 1; return; }
+    var by = (o.pos || 0) + (Date.now() - o.at) / 1000 + (o.lag || 0) - v.currentTime;
+    if (Math.abs(by) > 3) { v.playbackRate = 1; v.currentTime += by; return; }
+    v.playbackRate = Math.abs(by) < 0.15 ? 1 : 1 + Math.max(-0.1, Math.min(0.1, by * 0.1));
+  }
+  setInterval(drift, 1000);
 
   function onSync(d) {
     if (S.role !== 'follower' || d.primary !== S.primary) return look();
@@ -2236,23 +2254,31 @@
     applyRole({ role: null, primary: null });
   }
 
-  // The bar at the top while following: who it follows, its sound, take the lead, or stop.
+  // While following: in the middle of the player, where play and skip were (locked on a
+  // follower anyway), and fading with the other controls. Who it follows, its sound (it
+  // starts muted), take the lead, or stop.
   function followBar() {
     if (S.bar) { S.bar.remove(); S.bar = null; }
-    if (S.role !== 'follower') return;
     var p = P;
-    var mute = el('button', { class: 'icon-btn', 'aria-label': 'Sound', onclick: function () {
-      if (!P) return;
-      P.muted = !P.muted;
-      applySound(P);
-      mute.replaceChildren(icon(P.muted ? 'volOff' : 'vol'));
-    } }, icon(!p || p.muted ? 'volOff' : 'vol'));
-    S.bar = el('div', { id: 'follow-bar', role: 'region', 'aria-label': 'Following' },
-      el('span', { class: 'fb-name' }, el('small', { text: 'Following' }), el('b', { text: screenName(S.device) })),
-      mute,
-      el('button', { class: 'btn btn-gold', onclick: makePrimary }, 'Make This Primary'),
-      el('button', { class: 'btn btn-glass', onclick: stopFollowing }, 'Stop Following'));
-    document.body.appendChild(S.bar);
+    if (!p) return;
+    var on = S.role === 'follower';
+    p.ui.ui.classList.toggle('following', on);
+    if (!on) return;
+    var mute = el('button', { class: 'icon-btn', 'aria-label': p.muted ? 'Sound On' : 'Mute', onclick: function (e) {
+      e.stopPropagation();
+      p.muted = !p.muted;
+      applySound(p);
+      mute.replaceChildren(icon(p.muted ? 'volOff' : 'vol'));
+      mute.setAttribute('aria-label', p.muted ? 'Sound On' : 'Mute');
+    } }, icon(p.muted ? 'volOff' : 'vol'));
+    S.bar = el('div', { class: 'p-follow', role: 'region', 'aria-label': 'Following' },
+      el('div', { class: 'pf-who' }, el('small', { text: 'Following' }), el('b', { text: screenName(S.device) })),
+      el('div', { class: 'pf-btns' },
+        mute,
+        el('button', { class: 'btn btn-gold', onclick: function (e) { e.stopPropagation(); makePrimary(); } }, 'Make This Primary'),
+        el('button', { class: 'btn btn-glass', onclick: function (e) { e.stopPropagation(); stopFollowing(); } }, 'Stop Following')));
+    p.ui.mid.appendChild(S.bar);
+    showUI(p);
   }
 
   // Home's card: the newest of the person's other screens playing, that this one isn't with.

@@ -319,12 +319,23 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 .follow-card small{color:var(--gold-2); font-size:13px; font-weight:800; letter-spacing:.08em; text-transform:uppercase}
 .follow-card b{font-size:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .follow-card .fc-text span{color:var(--muted); font-size:15px; font-weight:600}
-#follow-bar{position:fixed; top:max(12px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%); z-index:150; display:flex; align-items:center; gap:8px; max-width:calc(100vw - 24px); padding:8px 8px 8px 18px; border-radius:20px; background:rgba(30,30,42,.92); border:1px solid rgba(255,201,77,.35); box-shadow:0 20px 50px -10px #000; backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px)}
-#follow-bar .fb-name{display:flex; flex-direction:column; min-width:0; margin-right:6px}
-#follow-bar .fb-name small{color:var(--gold-2); font-size:11px; font-weight:800; letter-spacing:.1em; text-transform:uppercase}
-#follow-bar .fb-name b{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-#follow-bar .btn{height:48px; padding:0 18px; font-size:16px; white-space:nowrap}
-@media (max-width:760px){ #follow-bar{gap:6px; padding-left:12px} #follow-bar .btn{height:42px; padding:0 12px; font-size:14px} .follow-card b{font-size:17px} }
+.p-ui.following .p-mid > :not(.p-follow){display:none}
+.p-ui.following .scrub{pointer-events:none}
+.p-follow{display:flex; flex-direction:column; align-items:center; gap:14px; max-width:min(640px,calc(100% - 32px)); padding:18px 22px; border-radius:24px; background:rgba(20,20,28,.78); border:1px solid rgba(255,201,77,.35); box-shadow:0 20px 50px -10px #000; backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); text-align:center}
+.p-follow .pf-who{display:flex; flex-direction:column; gap:2px; min-width:0; max-width:100%}
+.p-follow .pf-who small{color:var(--gold-2); font-size:13px; font-weight:800; letter-spacing:.12em; text-transform:uppercase}
+.p-follow .pf-who b{font-size:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.p-follow .pf-btns{display:flex; align-items:center; justify-content:center; gap:10px; flex-wrap:wrap}
+.p-follow .pf-btns .icon-btn{width:56px; height:56px; font-size:26px; flex:none}
+.p-follow .btn{height:56px; padding:0 22px; font-size:18px; white-space:nowrap}
+@media (max-width:760px){
+  .p-follow{gap:10px; padding:14px; border-radius:20px; width:calc(100% - 32px)}
+  .p-follow .pf-who small{font-size:11px}
+  .p-follow .pf-who b{font-size:18px}
+  .p-follow .pf-btns{display:grid; grid-template-columns:44px 1fr 1fr; width:100%; gap:8px}
+  .p-follow .pf-btns .icon-btn{width:44px; height:44px; font-size:22px}
+  .p-follow .btn{height:44px; padding:0 10px; font-size:14px; min-width:0}
+}
 
 /* toast */
 #toast{position:fixed; left:50%; bottom:34px; z-index:200; transform:translate(-50%,160px); opacity:0; pointer-events:none; padding:18px 28px; border-radius:999px; background:rgba(30,30,42,.95); border:1px solid var(--line); font-weight:700; box-shadow:0 20px 50px -10px #000; transition:transform .35s var(--ease); max-width:90vw; text-align:center}
