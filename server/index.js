@@ -9,6 +9,7 @@ const stream = require('./stream');
 const partner = require('./partner');
 const broadcast = require('./broadcast');
 const hls = require('./hls');
+const screensApi = require('./screens-api');
 
 const PORT = /^\d+$/.test(process.env.PORT || '') ? Number(process.env.PORT) : 8742; // 0: any free port
 const HOST = process.env.HOST || '0.0.0.0';
@@ -175,6 +176,7 @@ api.post('/probe-report', express.text({ type: '*/*', limit: '64kb' }), (req, re
   res.json({ ok: true });
 });
 api.use(library.router);
+api.use(screensApi.router);
 api.use(hls.router);
 api.use(stream.router);
 app.use('/api', api);

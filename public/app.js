@@ -649,7 +649,9 @@
     v.appendChild(el('h1', { class: 'greet' }, greeting() + ', ', el('span', { text: me.username }), ' 👋'));
     v.appendChild(el('div', { class: 'sub', text: 'What are we watching?' }));
     var heroSlot = el('div'), railSlot = el('div'), libsSlot = el('div'), hubsSlot = el('div');
-    add(v, [heroSlot, railSlot, libsSlot, hubsSlot]);
+    S.slot = el('div');
+    add(v, [S.slot, heroSlot, railSlot, libsSlot, hubsSlot]);
+    followCard();
 
     heroSlot.appendChild(el('div', { class: 'hero sk', style: 'min-height:300px' }));
     var homeRows = api('/api/home');
@@ -1046,7 +1048,9 @@
       trim: Math.max(-6, Math.min(6, Math.round(Number(store('pd_trim')) || 0))),
       audio: null, subs: null, sub: null // a sound track picked here; subtitles: cues, track
     };
+    p.muted = S.role === 'follower'; // (both screens may play through the same speakers)
     buildPlayer(p);
+    applySound(p);
     api('/api/play/' + id + '?q=' + p.q + ((t || 0) < 10 ? '&pre=1' : '')).then(function (info) {
       if (P !== p) return;
       p.info = info;
@@ -1076,6 +1080,7 @@
   // Plex's own players do), in the same player: Skip, or its end, starts the movie. It isn't
   // reported to Plex, so it's no one's progress or history.
   function begin(p) {
+    if (S.role === 'follower') { p.ask = false; p.info.preroll = null; }
     if (p.ask) return askStart(p);
     if (!p.info.preroll) return start(p, p.offset);
     var main = p.pre = { id: p.id, info: p.info, offset: p.offset };
@@ -1118,7 +1123,7 @@
     p.id = main.id; p.info = main.info; p.ended = false;
     p.leveled = main.info.leveled !== false;
     p.ui.dur.textContent = clock(main.info.duration / 1000);
-    start(p, main.offset);
+    start(p, main.offset); // (start says so at once: followers start with it)
   }
 
   // The sound: the volume, or none while muted.
@@ -1235,6 +1240,7 @@
       u.video.addEventListener('waiting', function () { if (p.playing) buffering(p, true); });
       u.video.addEventListener('playing', function () { buffering(p, false); u.still.style.backgroundImage = ''; });
       u.video.addEventListener('ended', function () { if (P === p) ended(p); });
+      ['play', 'pause', 'seeked'].forEach(function (ev) { u.video.addEventListener(ev, sayNow); });
       u.video.addEventListener('error', function () {
         if (P === p && !p.hls && u.video.getAttribute('src')) message(p, "Couldn't play this", 'Try again', function () { nStart(p, position(p)); });
       });
@@ -1418,6 +1424,7 @@
   }
 
   function start(p, sec) {
+    sayNow();
     if (p.native) return nStart(p, sec);
     stopStreams(p, true);
     hideMessage(p);
@@ -1755,6 +1762,7 @@
 
   function report(p, state, posOverride) {
     if (!p.info || p.pre) return;
+    if (S.role === 'follower') return; // (the primary's is the progress, once, in Plex and Tautulli)
     p.reported = Date.now();
     var pos = posOverride != null ? posOverride : position(p);
     var sent = api('/api/progress', { method: 'POST', keepalive: true, body: {
@@ -1765,7 +1773,8 @@
   }
 
   function togglePlay(p) {
-    if (!p.info || p.ended) return;
+    if (!p.info || p.ended || locked()) return;
+    sayNow();
     if (p.native) {
       if (!p.playing) return p.hlsQ === p.q ? nPlay(p) : nStart(p, p.offset);
       p.ui.video.pause();
@@ -1793,6 +1802,8 @@
 
   // Seeks are debounced so several taps on ±30 restart the streams once.
   function seek(p, sec) {
+    if (locked()) return;
+    sayNow();
     var durS = p.info ? p.info.duration / 1000 : 0;
     sec = Math.max(0, durS ? Math.min(sec, durS - 2) : sec);
     hideUpNext(p);
@@ -1900,7 +1911,7 @@
     clearInterval(p.nextTimer);
     if (p.ui.up) { p.ui.up.remove(); p.ui.up = null; }
   }
-  function playNext(p) { location.replace('#/play/' + p.info.next.id + '?t=0'); }
+  function playNext(p) { if (locked()) return; location.replace('#/play/' + p.info.next.id + '?t=0'); }
 
   function ended(p) {
     if (p.pre) return endPreroll(p);
@@ -1913,14 +1924,18 @@
     setIcon(p.ui.playBtn, 'play');
     report(p, 'stopped', durS);
     showUI(p);
+    sayNow();
+    if (S.role === 'follower') return;
     if (p.info.next && !p.cancelNext) showUpNext(p, true);
     else message(p, "That's a Wrap", 'Watch Again', function () { p.ended = false; start(p, 0); });
   }
 
-  function closePlayer() {
+  // byRoute: the person left the player (not another title opening in it)
+  function closePlayer(byRoute) {
     var p = P;
     if (!p) return;
     P = null;
+    if (byRoute) screenClosed();
     var pos = position(p);
     clearInterval(p.tick); clearTimeout(p.uiTimer); clearTimeout(p.seekTimer); clearTimeout(p.levelTimer); clearTimeout(p.trimTimer); clearInterval(p.nextTimer);
     keepAwake(false);
@@ -2034,6 +2049,243 @@
 
   window.addEventListener('pagehide', function () { if (P && !P.ended) report(P, 'stopped'); });
 
+  // ---------- your screens in step ----------
+  // Each open page is a screen. The same person's screens (the car's other seat after the
+  // browser opened again, a phone) can follow one that's playing: Home offers it ("Playing
+  // on Another Screen"). A follower plays what that one (the primary) plays, where it is in
+  // it and paused or not: the primary says each change at once, and the server passes it on
+  // (server/screens.js, shared with BuxTV). A follower starts muted, its controls are locked,
+  // its progress isn't sent to Plex, and a bar at the top makes it the primary (the sound
+  // moves with the lead) or stops following. The car's player restarts its stream at the
+  // primary's place when more than 2 s off (allowing for how long a start takes here); a
+  // <video> moves when more than half a second off.
+  var SCREEN_ID = (function () {
+    try {
+      var id = sessionStorage.getItem('fsp_screen');
+      if (!id || !/^[\w-]{8,40}$/.test(id)) sessionStorage.setItem('fsp_screen', (id = 's' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36)));
+      return id;
+    } catch (e) { return 's' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36); }
+  })();
+  var S = {
+    role: null, primary: null, device: '', others: [], lag: 0, slot: null, bar: null,
+    internal: false, opening: null, quiet: false, closed: false,
+    lead: 1.5, restart: null, sayTimer: null, timer: null, es: null,
+  };
+  var LOCKED = 'This screen is following another. Tap Stop Following to choose your own.';
+  function locked() {
+    if (S.role !== 'follower' || S.internal) return false;
+    toast(LOCKED);
+    return true;
+  }
+  function asFollow(f) { S.internal = true; try { f(); } finally { S.internal = false; } }
+  function screenName(device) {
+    return device === 'Tesla' ? 'Your Car' : /^(iPhone|iPad|Mac)$/.test(device) ? 'Your ' + device : device === 'Android' ? 'Your Android'
+      : /^(Linux|Windows|Computer)$/.test(device) ? 'Your Computer' : 'Another Screen';
+  }
+  function titleOf(p) { return p.info ? (p.info.type === 'episode' ? p.info.grandparentTitle + ' · ' + epCode(p.info) : p.info.title) : ''; }
+
+  // What this screen plays, to the server (and from there to its followers).
+  function say() {
+    clearTimeout(S.sayTimer);
+    var p = P, closed = S.closed;
+    S.closed = false;
+    var shown = document.visibilityState !== 'hidden';
+    // (During a preroll: the title it's about to play, held at its start, so followers move to it)
+    var playing = !p || !p.info || !shown ? null : p.pre ? {
+      ch: p.pre.id, name: titleOf(p.pre), pos: p.pre.offset || 0, paused: true, muted: !!p.muted, video: !!p.native,
+    } : {
+      ch: p.id, name: titleOf(p), pos: +position(p).toFixed(3) + S.lag,
+      paused: !p.playing || !!p.ended, muted: !!p.muted, video: !!p.native,
+    };
+    fetch('/api/screens/now', {
+      method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screen: SCREEN_ID, car: IS_TESLA, dname: DEVICE.name, build: build || '', closed: closed, playing: playing }),
+    }).catch(noop);
+  }
+  // (Soon, not at once: a seek or a start settles first)
+  function sayNow() { clearTimeout(S.sayTimer); S.sayTimer = setTimeout(say, 150); }
+  function screenClosed() {
+    if (S.quiet) { S.quiet = false; return; } // (closed because the primary closed its own)
+    if (S.role === 'follower') return stopFollowing();
+    if (S.role === 'primary') { S.closed = true; sayNow(); }
+  }
+
+  function look() {
+    if (!me || document.visibilityState === 'hidden') return;
+    var sent = Date.now();
+    api('/api/screens?screen=' + SCREEN_ID).then(function (r) {
+      S.lag = Math.min(1, (Date.now() - sent) / 2000);
+      S.others = r.screens.map(function (o) { o.at = Date.now(); o.lag = S.lag; return o; });
+      // (An event missed: the server's word on this screen's place)
+      if (r.me && (r.me.role !== S.role || (r.me.role === 'follower' && r.me.primary !== S.primary))) applyRole(r.me);
+      followCard();
+      var f = S.role === 'follower' && S.others.filter(function (o) { return o.screen === S.primary; })[0];
+      if (f) followTo(f);
+    }).catch(noop);
+  }
+  // Every 5 s while playing or in a group (the other side needs a fresh time to go by), every
+  // 15 s otherwise (a page left open in the car for days).
+  var ticks = 0;
+  function every() {
+    clearInterval(S.timer);
+    S.timer = setInterval(function () { if (S.role || P || ++ticks % 3 === 0) { say(); look(); } }, 5000);
+  }
+
+  // This screen's place in a group, said once when it changes; the sound moves with the lead.
+  // why: 'gone' or 'left' (the primary is no longer there), or the device that made it so.
+  function applyRole(m, why) {
+    var was = S.role;
+    S.role = m.role;
+    S.primary = m.role === 'follower' ? m.primary : null;
+    if (m.device) S.device = m.device;
+    S.restart = null;
+    if (m.role === 'follower' && was !== 'follower') {
+      if (P) { P.muted = true; applySound(P); }
+      toast(was === 'primary' ? 'Another screen leads now, so this one follows it, muted.' : 'Following another screen. This one is muted; only the screen it follows has its controls.');
+    } else if (m.role === 'primary' && was === 'follower') {
+      if (P) { P.muted = false; applySound(P); }
+      toast(why === 'gone' || why === 'left' ? 'The screen this one followed is gone, so this one leads now.' : 'This screen leads now. The others follow it.');
+      sayNow();
+    } else if (m.role === 'primary' && !was) {
+      toast('Another screen is following this one.');
+      sayNow();
+    } else if (!m.role && was === 'follower') {
+      if (P) { P.muted = false; applySound(P); }
+      toast('This screen stopped following.');
+    }
+    followBar();
+    followCard();
+    every();
+  }
+
+  // Lines this screen up with the primary: o = { ch, name, pos, paused, at (when heard), lag }.
+  function followTo(o) {
+    if (!o || !o.ch) return;
+    var target = (o.pos || 0) + (o.paused ? 0 : (Date.now() - o.at) / 1000 + (o.lag || 0));
+    var p = P;
+    if (!p || p.id !== String(o.ch)) {
+      if (S.opening === String(o.ch) && p && p.id === S.opening) return;
+      S.opening = String(o.ch);
+      S.restart = { at: Date.now() };
+      location.hash = '#/play/' + o.ch + '?t=' + Math.max(0, target + (o.paused ? 0 : S.lead)).toFixed(1);
+      S.pausedNext = !!o.paused;
+      return;
+    }
+    if (!p.info || p.pre) return; // still opening
+    if (S.pausedNext) { S.pausedNext = false; if (o.paused && p.playing) asFollow(function () { togglePlay(p); }); }
+    var at = position(p), by = target - at;
+    if (o.paused) {
+      if (p.playing) asFollow(function () { togglePlay(p); });
+      if (Math.abs(by) > 1) asFollow(function () { seek(p, target); });
+      return;
+    }
+    if (p.ended) {
+      // (Played to the end here first: back in when the primary went back into it)
+      if (p.info && target < p.info.duration / 1000 - 5) { S.restart = { at: Date.now() }; asFollow(function () { start(p, target + (p.native ? 0 : S.lead)); }); }
+      return;
+    }
+    if (!p.playing) { S.restart = { at: Date.now() }; asFollow(function () { if (p.native) { p.offset = target; togglePlay(p); } else start(p, target + S.lead); }); return; }
+    if (p.native) {
+      var v = p.ui.video;
+      if (Math.abs(by) > 0.5 && v && v.readyState >= 2 && !v.seeking) v.currentTime = target;
+      return;
+    }
+    if (!p.frames) return; // (a start still under way)
+    var last = S.restart;
+    if (last && Date.now() - last.at < 30000) {
+      // How far off the last start came out: the next one allows for it
+      S.lead = Math.max(0, Math.min(8, S.lead + by));
+      S.restart = null;
+    }
+    if (Math.abs(by) <= 2) return;
+    if (last && Date.now() - last.at < 10000) return;
+    S.restart = { at: Date.now() };
+    asFollow(function () { start(p, target + S.lead); });
+  }
+
+  function onSync(d) {
+    if (S.role !== 'follower' || d.primary !== S.primary) return look();
+    if (d.device && d.device !== S.device) { S.device = d.device; followBar(); }
+    if (d.playing) return followTo({ ch: d.playing.ch, name: d.playing.name, pos: d.playing.pos, paused: d.playing.paused, at: Date.now(), lag: S.lag });
+    // The primary closed its player
+    if (P) {
+      S.quiet = true;
+      goBack();
+      toast('The screen this one follows stopped playing.');
+    }
+  }
+
+  function follow(o) {
+    S.opening = null;
+    api('/api/screens/follow', { method: 'POST', body: { screen: SCREEN_ID, target: o.screen, dname: DEVICE.name } }).then(function (r) {
+      if (!r.ok || !r.me) return toast('That screen stopped playing.');
+      if (!r.me.device) r.me.device = o.device;
+      applyRole(r.me);
+      if (r.me.playing) followTo({ ch: r.me.playing.ch, name: r.me.playing.name, pos: r.me.playing.pos, paused: r.me.playing.paused, at: Date.now(), lag: S.lag });
+      setTimeout(look, 4000);
+    }).catch(function (e) { toast(e.message); });
+  }
+  function makePrimary() {
+    api('/api/screens/primary', { method: 'POST', body: { screen: SCREEN_ID } }).then(function (r) {
+      if (r.me) applyRole(r.me);
+      say(); // (its followers go by this one's place from now)
+    }).catch(function (e) { toast(e.message); });
+  }
+  function stopFollowing() {
+    api('/api/screens/leave', { method: 'POST', keepalive: true, body: { screen: SCREEN_ID } }).catch(noop);
+    applyRole({ role: null, primary: null });
+  }
+
+  // The bar at the top while following: who it follows, its sound, take the lead, or stop.
+  function followBar() {
+    if (S.bar) { S.bar.remove(); S.bar = null; }
+    if (S.role !== 'follower') return;
+    var p = P;
+    var mute = el('button', { class: 'icon-btn', 'aria-label': 'Sound', onclick: function () {
+      if (!P) return;
+      P.muted = !P.muted;
+      applySound(P);
+      mute.replaceChildren(icon(P.muted ? 'volOff' : 'vol'));
+    } }, icon(!p || p.muted ? 'volOff' : 'vol'));
+    S.bar = el('div', { id: 'follow-bar', role: 'region', 'aria-label': 'Following' },
+      el('span', { class: 'fb-name' }, el('small', { text: 'Following' }), el('b', { text: screenName(S.device) })),
+      mute,
+      el('button', { class: 'btn btn-gold', onclick: makePrimary }, 'Make This Primary'),
+      el('button', { class: 'btn btn-glass', onclick: stopFollowing }, 'Stop Following'));
+    document.body.appendChild(S.bar);
+  }
+
+  // Home's card: the newest of the person's other screens playing, that this one isn't with.
+  function followCard() {
+    var slot = S.slot;
+    if (!slot || !slot.isConnected) return;
+    slot.innerHTML = '';
+    var o = S.others.filter(function (x) { return x.ch && !x.paused && !x.joined; })[0];
+    if (!o) return;
+    slot.appendChild(el('div', { class: 'follow-card' },
+      el('span', { class: 'lib-mark' }, icon('play')),
+      el('div', { class: 'fc-text' },
+        el('small', { text: 'Playing on Another Screen' }),
+        el('b', { text: o.name || 'Something' }),
+        el('span', { text: screenName(o.device) })),
+      el('button', { class: 'btn btn-gold', onclick: function () { follow(o); } }, icon('play'), 'Follow')));
+  }
+
+  // Once signed in: the event stream, and what this screen plays now and then.
+  function startScreens() {
+    if (S.es || typeof EventSource === 'undefined') return;
+    var es = S.es = new EventSource('/api/screens/events?screen=' + SCREEN_ID + '&dname=' + DEVICE.name);
+    function on(name, f) { es.addEventListener(name, function (e) { try { f(JSON.parse(e.data)); } catch (err) { /* bad event */ } }); }
+    es.addEventListener('screens', look);
+    on('sync', onSync);
+    on('role', function (d) { applyRole({ role: d.role, primary: d.primary }, d.by); });
+    document.addEventListener('visibilitychange', function () { say(); look(); });
+    window.addEventListener('pagehide', say);
+    say();
+    look();
+    every();
+  }
+
   // ---------- router ----------
 
   var lastView = null;
@@ -2044,10 +2296,15 @@
     var qi = h.indexOf('?');
     var path = (qi >= 0 ? h.slice(0, qi) : h).split('/');
     var params = new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : '');
-    var closed = path[0] !== 'play' ? closePlayer() : null;
+    var closed = path[0] !== 'play' ? closePlayer(true) : null;
     [].forEach.call(document.querySelectorAll('.scrim'), function (x) { x.remove(); }); // close the account menu
     if (!me) return;
     var key = path[0] === 'play' ? lastView : h;
+    if (path[0] === 'play' && S.role === 'follower' && path[1] !== S.opening && !(P && P.id === path[1])) {
+      toast('This screen is following another. Tap Stop Following to choose your own.');
+      history.replaceState(null, '', P ? '#/play/' + P.id : '#/' + (lastView || ''));
+      return;
+    }
     if (path[0] === 'play') {
       if (!lastView) { lastView = ''; viewHome(); } // deep link: give the player something behind it
       return openPlayer(path[1], parseFloat(params.get('t')) || 0, params.get('ask') === '1');
@@ -2092,6 +2349,7 @@
       renderShell();
       loadProfiles();
       route();
+      startScreens();
     }).catch(function (e) {
       // Signed out: api() has shown the sign-in already (showing it twice started two
       // car codes, and the one on screen wasn't always the one being checked).

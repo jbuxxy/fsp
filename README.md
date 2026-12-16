@@ -28,6 +28,7 @@ It's built on [madpowah/tesla-video-drive](https://github.com/madpowah/tesla-vid
 - **Made for the car's screen.** Big buttons and a code sign-in (enter it at plex.tv/link on your phone). Quality is picked per car: 1080p on newer cars, 720p on older ones. Up to 30 seconds is sent ahead, so a dead zone on the drive doesn't interrupt it.
 - **Phones and computers too.** Plex's own stream in a regular player, "Original" quality up to 1080p, with a bitrate cap for viewers outside your network.
 - **Shows up in Plex and Tautulli** as "FSP · Tesla", "FSP · iPhone" and so on, with progress and watched status kept in sync.
+- **Your screens in step.** Open FSP on another screen signed in to the same account (the car's other seat, a phone) and Home offers **Follow** for what's playing elsewhere. The followed screen leads: the followers play the same title at the same place, and pause, seek and move on with it. A follower starts muted, its controls are locked, and its bar has **Make This Primary** (the sound moves with it) and **Stop Following**. Only the leader's progress goes to Plex.
 - **Watch Party in the car** with [Frunk](https://github.com/jbuxxy/frunk) (optional): one shared stream per party, however many cars join.
 
 ## Screenshots

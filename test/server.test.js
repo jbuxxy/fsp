@@ -424,3 +424,44 @@ test('car tickets: Frunk gets one over the LAN, the car streams straight from FS
   assert.equal((await fetch(`${srv.base}/car/${tk}`)).status, 404, 'a ticket works once');
   assert.equal((await fetch(`${srv.base}/car/made-up-ticket`)).status, 404);
 });
+
+test("your screens in step: a follower hears what the primary plays at once; never another person's", async (t) => {
+  const { srv } = await setup(t);
+  const call = (who, path, body) => fetch(srv.base + path, body
+    ? { method: 'POST', headers: { cookie: srv.cookie[who], origin: srv.base, 'content-type': 'application/json' }, body: JSON.stringify(body) }
+    : { headers: { cookie: srv.cookie[who] } });
+  const now = (screen, playing, who = 'owner') => call(who, '/api/screens/now', { screen, dname: 'Tesla', car: true, playing });
+  // The back seat plays; the front opens again and follows it
+  assert.equal((await now('back-aaaaaaaa', { ch: '10', name: 'Film', pos: 600, paused: false })).status, 200);
+  const list = await json(call('owner', '/api/screens?screen=front-bbbbbbbb'));
+  assert.equal(list.screens.length, 1);
+  assert.equal(list.screens[0].ch, '10');
+  assert.ok(list.screens[0].pos >= 600 && list.screens[0].pos < 602);
+  assert.deepEqual((await json(call('friend', '/api/screens?screen=x-cccccccc'))).screens, []); // never anyone else's
+  assert.equal((await json(call('friend', '/api/screens/follow', { screen: 'x-cccccccc', target: 'back-aaaaaaaa' }))).ok, false);
+
+  const ctl = new AbortController();
+  t.after(() => ctl.abort());
+  const events = await fetch(`${srv.base}/api/screens/events?screen=front-bbbbbbbb&dname=Tesla`, { headers: { cookie: srv.cookie.owner }, signal: ctl.signal });
+  const reader = events.body.getReader();
+  let got = '';
+  const until = async (re) => {
+    const end = Date.now() + 3000;
+    while (!re.test(got) && Date.now() < end) got += new TextDecoder().decode((await reader.read()).value || new Uint8Array());
+    return re.test(got);
+  };
+  const f = await json(call('owner', '/api/screens/follow', { screen: 'front-bbbbbbbb', target: 'back-aaaaaaaa', dname: 'Tesla' }));
+  assert.equal(f.ok, true);
+  assert.equal(f.me.role, 'follower');
+  assert.equal(f.me.playing.ch, '10');
+  await now('back-aaaaaaaa', { ch: '11', name: 'Next', pos: 5, paused: true });
+  assert.ok(await until(/event: sync\ndata: .*"ch":"11"/), got);
+  // A bad title key isn't passed on
+  await now('back-aaaaaaaa', { ch: '../etc', name: 'x', pos: 1 });
+  assert.equal((await json(call('owner', '/api/screens?screen=front-bbbbbbbb'))).screens.length, 0);
+  // The front takes the lead
+  const lead = await json(call('owner', '/api/screens/primary', { screen: 'front-bbbbbbbb' }));
+  assert.equal(lead.me.role, 'primary');
+  assert.equal((await call('owner', '/api/screens/leave', { screen: 'front-bbbbbbbb' })).status, 200);
+  assert.equal((await json(call('owner', '/api/screens?screen=back-aaaaaaaa'))).me.role, null);
+});
