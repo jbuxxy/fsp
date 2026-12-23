@@ -588,6 +588,26 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
   .p-bot{padding:0 max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left))}
   .p-row{margin-top:2px}
 }
+
+/* sign-in on an ordinary computer: the big sizes above are for the car's screen, read at arm's length */
+.is-desktop .login-split{grid-template-columns:repeat(2,minmax(0,360px)); gap:16px; align-content:center}
+.is-desktop .login-card{padding:28px; border-radius:20px}
+.is-desktop .login .logo{font-size:28px; margin-bottom:8px}
+.is-desktop .login .logo-mark{width:48px; height:48px; border-radius:14px; font-size:24px}
+.is-desktop .login .brand-sub{font-size:11px}
+.is-desktop .login p{font-size:15px; margin-bottom:16px}
+.is-desktop .login .btn{min-height:48px; font-size:16px; padding:0 20px}
+.is-desktop .login .btn svg{font-size:20px}
+.is-desktop .login .waiting{font-size:14px; margin-top:14px}
+.is-desktop .code-card .eyebrow{font-size:11px}
+.is-desktop .code-card .code-title{font-size:19px; margin:2px 0 12px}
+.is-desktop .login-qr{width:min(180px,100%); margin-bottom:12px; border-radius:12px}
+.is-desktop .link-url{font-size:18px}
+.is-desktop .code-card .code{gap:8px; margin:12px 0}
+.is-desktop .code-card .code span{width:44px; height:54px; border-radius:10px; font-size:28px}
+.is-desktop .code-hint,.is-desktop .login .waiting{text-wrap:balance}
+.is-desktop .code-hint{font-size:13px}
+@media (max-width:900px){ .is-desktop .login-split{grid-template-columns:minmax(0,360px)} }
 </style>
 </head>
 <body>
