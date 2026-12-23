@@ -30,6 +30,20 @@ test("the car's code is checked by its own id, whatever cookie the browser has",
   assert.match(done.headers.get('set-cookie') || '', /pd_sid=/);
 });
 
+test('scanning the QR code signs the car in', async (t) => {
+  const plex = await fakePlex();
+  const srv = await startFsp(plex);
+  t.after(() => Promise.all([srv.stop(), plex.close()]));
+  const { id, qr } = await (await fetch(`${srv.base}/auth/link`, { method: 'POST' })).json();
+  const q = new URLSearchParams(qr.split('#?')[1]);
+  assert.equal(q.get('code'), 'long-code');
+  assert.equal(q.get('forwardUrl'), null, 'the phone stays on Plex');
+  plex.scanned = true;
+  plex.next = 'friend-tv';
+  const done = await fetch(`${srv.base}/auth/link/status?p=${encodeURIComponent(id)}`);
+  assert.deepEqual(await done.json(), { ok: true });
+});
+
 test("a solo car stream can start 60 s ahead (ffmpeg bursts, then real time) on the title's timeline; a party's stays live", async (t) => {
   const { srv } = await setup(t);
   for (const [buffer, burst] of [['60', '60'], ['600', '60']]) {

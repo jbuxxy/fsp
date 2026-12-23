@@ -78,9 +78,9 @@ function authUrl(code, forwardUrl) {
   const qs = new URLSearchParams({
     clientID: store.state.clientId,
     code,
-    forwardUrl,
     'context[device][product]': PRODUCT,
   });
+  if (forwardUrl) qs.set('forwardUrl', forwardUrl); // none for a phone that scanned the QR code
   return 'https://app.plex.tv/auth#?' + qs.toString();
 }
 

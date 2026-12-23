@@ -67,8 +67,9 @@ async function fakePlex() {
     const json = (body) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     const list = (ids) => json({ MediaContainer: { size: ids.length, Metadata: ids.map((id) => ITEMS[id]) } });
     // plex.tv
-    if (pathname === '/tv/api/v2/pins' && req.method === 'POST') return json({ id: 7, code: 'WXYZ' });
-    if (pathname === '/tv/api/v2/pins/7') return json({ id: 7, authToken: plex.next });
+    if (pathname === '/tv/api/v2/pins' && req.method === 'POST') return json(searchParams.get('strong') === 'true' ? { id: 8, code: 'long-code' } : { id: 7, code: 'WXYZ' });
+    if (pathname === '/tv/api/v2/pins/7') return json({ id: 7, authToken: plex.scanned ? null : plex.next });
+    if (pathname === '/tv/api/v2/pins/8') return json({ id: 8, authToken: plex.next }); // app.plex.tv: the button, or a scanned QR code
     const who = plex.people[req.headers['x-plex-token']];
     if (pathname === '/tv/api/v2/user') return who ? json({ id: who.id, uuid: `u${who.id}`, username: who.username }) : res.writeHead(401).end();
     // Plex Home: the owner's home has the owner and a kid with a PIN.

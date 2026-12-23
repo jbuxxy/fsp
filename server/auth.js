@@ -261,11 +261,13 @@ router.get('/callback', async (req, res) => {
   }
 });
 
-// Code flow: car shows a 4-char code, user enters it at plex.tv/link on their phone
+// Code flow: the car shows a QR code to scan, and a 4-char code to enter at plex.tv/link.
+// Plex's sign-in page needs a long code of its own, so there are two, and either one works.
 router.post('/link', async (req, res) => {
   try {
-    const pin = await beginPin(req, res, false);
-    res.json({ code: pin.code, id: pin.pid });
+    const [pin, scan] = await Promise.all([beginPin(req, res, false), plex.createPin(true).catch(() => null)]);
+    if (scan) pending.get(pin.pid).scanId = scan.id;
+    res.json({ code: pin.code, id: pin.pid, qr: scan && plex.authUrl(scan.code) });
   } catch (e) {
     res.status(502).json({ error: userMessage(e) });
   }
@@ -275,8 +277,9 @@ router.get('/link/status', async (req, res) => {
   const p = takePending(req);
   if (!p) return res.json({ expired: true });
   try {
-    const pin = await plex.checkPin(p.pinId);
-    if (!pin.authToken) return res.json({ pending: true });
+    const pins = await Promise.all([p.pinId, p.scanId].filter(Boolean).map((id) => plex.checkPin(id)));
+    const pin = pins.find((x) => x.authToken);
+    if (!pin) return res.json({ pending: true });
     pending.delete(p.pid);
     await startSession(req, res, pin.authToken);
     res.json({ ok: true });

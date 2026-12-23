@@ -268,10 +268,17 @@
       card.innerHTML = '';
       card.appendChild(el('div', { class: 'eyebrow', text: 'No keyboard' }));
       card.appendChild(el('h2', { class: 'code-title', text: 'Sign in with your phone' }));
-      card.appendChild(el('p', { style: 'margin-bottom:6px' }, 'On your phone, go to'));
+      if (r.qr) {
+        var qr = el('div', { class: 'login-qr', role: 'img', 'aria-label': 'QR code that opens Plex sign-in on your phone' });
+        card.appendChild(qr);
+        loadQr().then(function () {
+          return window.QRCode.toString(r.qr, { type: 'svg', margin: 2, color: { dark: '#090A0B', light: '#FFFFFF' } });
+        }).then(function (svg) { qr.innerHTML = svg; }).catch(function () { qr.remove(); });
+      }
+      card.appendChild(el('p', { style: 'margin-bottom:6px' }, r.qr ? 'Scan it, or go to' : 'On your phone, go to'));
       card.appendChild(el('div', { class: 'link-url', text: 'plex.tv/link' }));
       card.appendChild(el('div', { class: 'code' }, String(r.code).split('').map(function (c) { return el('span', { text: c }); })));
-      card.appendChild(el('div', { class: 'waiting' }, el('div', { class: 'spin' }), 'Waiting for you to enter the code…'));
+      card.appendChild(el('div', { class: 'waiting' }, el('div', { class: 'spin' }), 'Waiting for your phone…'));
       // The code signs in whichever Plex account the phone is signed in to (a phone on a
       // second Plex account got 'no access' though the car's own Plex login had it).
       card.appendChild(el('div', { class: 'code-hint', text: 'It signs in the Plex account your phone is signed in to.' }));
