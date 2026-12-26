@@ -125,7 +125,8 @@ router.post('/hls/start', express.json({ limit: '2kb' }), wrap(async (req, res) 
   const remote = isRemote(req);
   const device = plex.cleanDevice(req.body.device, req.ip);
   await limit.allow(req.session, req.sid, device);
-  const r = await startSession(req.sid, req.session.serverToken, id, q, remote, device, limit.playerOf(req.session, req.sid, device));
+  const r = await startSession(req.sid, req.session.serverToken, id, q, remote, device, limit.playerOf(req.session, req.sid, device))
+    .finally(() => limit.started(req.session, req.sid, device));
   console.log(`[hls] ${req.session.username} id=${id} q=${q} ${remote ? `remote (≤${r.maxKbps} kbps)` : 'lan'}`);
   res.json({ src: `/api/hls/${r.hid}/${r.entry}`, duration: r.duration });
 }));

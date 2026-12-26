@@ -62,3 +62,20 @@ test('a Plex app opened over the limit is stopped; ones already there are left a
   await reader.cancel();
   await reading;
 });
+
+test('a stream stopped just after it started gives its place back', async (t) => {
+  const { plex, watch } = await setup(t);
+  plex.playing = [app(2, 'roku-1')];
+  const first = await watch('carone0001');
+  assert.equal(first.status, 200);
+  await first.body.cancel();
+  await sleep(1000);
+  const next = await watch('cartwo0002');
+  assert.equal(next.status, 200);
+  await next.body.cancel();
+});
+
+test('nothing is served until the iGPU check is done', async (t) => {
+  const { srv } = await setup(t);
+  assert.ok(srv.log.indexOf('iGPU H.264 encoding works') < srv.log.indexOf('Storage:'), srv.log);
+});

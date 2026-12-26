@@ -206,7 +206,7 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
 const probed = stream.probe();
 let server = null;
 // The claim and sessions are read in from the database before anything is served.
-store.init().then((kind) => {
+Promise.all([store.init(), probed]).then(([kind]) => {
   console.log(`Storage: ${kind === 'postgres' ? 'Postgres' : `SQLite (${path.join(store.DATA_DIR, 'fsp.db')})`}`);
   server = app.listen(PORT, HOST, onListening);
 }).catch((e) => {

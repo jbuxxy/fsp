@@ -474,9 +474,13 @@ router.get('/video', wrap(async (req, res) => {
   const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
   const device = plex.cleanDevice({ id: req.query.device, name: req.query.dname }, req.ip);
   await limit.allow(req.session, req.sid, device);
-  await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
-    { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), trim: trimOf(req.query.trim), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null,
-      device });
+  try {
+    await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
+      { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), trim: trimOf(req.query.trim), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null,
+        device });
+  } finally {
+    limit.started(req.session, req.sid, device);
+  }
 }));
 
 // What the player needs before starting: title, duration, resume point, next episode.

@@ -11,7 +11,7 @@ const store = require('./store');
 
 const USER_STREAMS = process.env.USER_STREAMS === undefined || process.env.USER_STREAMS === '' ? 2 : Math.max(0, parseInt(process.env.USER_STREAMS, 10) || 0);
 const SWEEP_MS = parseInt(process.env.USER_STREAMS_SWEEP_MS, 10) || 15000;
-const PENDING_MS = 10000; // a start let through counts this long, until it's running
+const PENDING_MS = 10000; // a start let through counts this long at most, until it's running (started)
 
 const sources = []; // functions listing FSP's running streams: [{ userId, key, name }]
 const pending = new Map(); // `${userId} ${key}` -> { userId, key, name, until }
@@ -66,6 +66,13 @@ async function allow(session, sid, device) {
   pending.set(`${me.userId} ${me.key}`, { ...me, until: Date.now() + PENDING_MS });
 }
 
+// The start is over: it's running (and counted among FSP's own) or it failed. Without this,
+// one stopped straight away would keep its place until PENDING_MS is up.
+function started(session, sid, device) {
+  const me = playerOf(session, sid, device);
+  pending.delete(`${me.userId} ${me.key}`);
+}
+
 // Over the limit with FSP streams among them: the newest Plex app is stopped. Only one that
 // turned up after the others were seen, and is still there at the next look.
 const seen = new Map(); // `${userId} ${key}` -> the look it was first in
@@ -101,4 +108,4 @@ if (USER_STREAMS) {
   }, SWEEP_MS).unref();
 }
 
-module.exports = { USER_STREAMS, allow, playerOf, count: (f) => sources.push(f) };
+module.exports = { USER_STREAMS, allow, started, playerOf, count: (f) => sources.push(f) };
