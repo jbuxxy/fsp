@@ -8,6 +8,7 @@ const express = require('express');
 const { Readable } = require('stream');
 const plex = require('./plextv');
 const library = require('./library');
+const limit = require('./limit');
 
 const PIECE_WAIT_MS = 10000; // Plex converts as it goes; a piece can be "not found" briefly
 const IDLE_MS = 3 * 60000; // a session nobody fetched from this long is stopped
@@ -29,6 +30,8 @@ const isRemote = (req) => !LAN.test(String(req.ip || '').replace(/^::ffff:/, '')
 const sessions = new Map(); // hid -> session
 const bySid = new Map(); // FSP login session -> hid (one HLS session each)
 
+limit.count(() => [...sessions.values()].map((s) => s.who));
+
 function stopSession(hid) {
   const s = sessions.get(hid);
   if (!s) return;
@@ -43,7 +46,7 @@ setInterval(() => {
   for (const [hid, s] of sessions) if (Date.now() - s.used > IDLE_MS) stopSession(hid);
 }, 30000).unref();
 
-async function startSession(sid, token, id, q, remote, device) {
+async function startSession(sid, token, id, q, remote, device, who) {
   const old = bySid.get(sid);
   if (old) stopSession(old);
   const asked = await library.getItem(token, id); // also the authorization check
@@ -71,7 +74,7 @@ async function startSession(sid, token, id, q, remote, device) {
   }
   const hid = crypto.randomBytes(12).toString('base64url');
   const s = {
-    hid, sid, token, plexSession, device, used: Date.now(),
+    hid, sid, token, plexSession, device, who, used: Date.now(),
     urls: [], ids: new Map(), entryCopy: null,
     keepAlive: setInterval(() => plex.pms(`${universal}/ping?session=${plexSession}`, token, { json: false, device }).catch(() => {}), 30000),
   };
@@ -108,9 +111,9 @@ function rewrite(s, text, base) {
 
 const wrap = (fn) => (req, res) =>
   fn(req, res).catch((e) => {
-    const status = [400, 404, 422].includes(e.status) ? e.status : 502;
+    const status = [400, 404, 422, 429].includes(e.status) ? e.status : 502;
     if (status === 502) console.error('[hls]', e.message);
-    if (!res.headersSent) res.status(status).json({ error: status === 422 ? e.message : status === 502 ? 'Plex request failed' : 'Not available' });
+    if (!res.headersSent) res.status(status).json({ error: status === 422 || e.limit ? e.message : status === 502 ? 'Plex request failed' : 'Not available' });
   });
 
 const router = express.Router();
@@ -120,7 +123,9 @@ router.post('/hls/start', express.json({ limit: '2kb' }), wrap(async (req, res) 
   if (!library.isKey(id)) return res.status(400).json({ error: 'Bad id' });
   const q = QUALITY[req.body.q] ? String(req.body.q) : 'orig';
   const remote = isRemote(req);
-  const r = await startSession(req.sid, req.session.serverToken, id, q, remote, plex.cleanDevice(req.body.device, req.ip));
+  const device = plex.cleanDevice(req.body.device, req.ip);
+  await limit.allow(req.session, req.sid, device);
+  const r = await startSession(req.sid, req.session.serverToken, id, q, remote, device, limit.playerOf(req.session, req.sid, device));
   console.log(`[hls] ${req.session.username} id=${id} q=${q} ${remote ? `remote (≤${r.maxKbps} kbps)` : 'lan'}`);
   res.json({ src: `/api/hls/${r.hid}/${r.entry}`, duration: r.duration });
 }));

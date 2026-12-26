@@ -58,6 +58,8 @@ async function fakePlex() {
       'stranger-tv': { id: 3, username: 'stranger', owned: false, shared: false },
       'kid-tv': { id: 4, uuid: 'u4', username: 'kid', owned: false, shared: true },
     },
+    playing: [], // Plex's session list
+    stopped: [], // sessions FSP had Plex stop
     queries: {}, // pathname -> the last query string asked with it
   };
   const server = http.createServer(async (req, res) => {
@@ -91,6 +93,8 @@ async function fakePlex() {
     if (pathname === '/library/sections') {
       return json({ MediaContainer: { Directory: [{ key: '1', type: 'movie', title: 'Movies' }, { key: '2', type: 'movie', title: '4K Movies' }, { key: '3', type: 'show', title: 'TV Shows' }] } });
     }
+    if (pathname === '/status/sessions') return req.headers['x-plex-token'] === 'server-owner' ? json({ MediaContainer: { Metadata: plex.playing } }) : res.writeHead(403).end();
+    if (pathname === '/status/sessions/terminate') { plex.stopped.push(searchParams.get('sessionId')); return res.writeHead(200).end(); }
     let m;
     if ((m = /^\/library\/sections\/(\d+)\/all$/.exec(pathname))) return list(SECTIONS[m[1]] || []);
     if ((m = /^\/library\/sections\/(\d+)\/genre$/.exec(pathname))) return json({ MediaContainer: { Directory: [{ key: '7', title: 'Comedy' }, { key: 'bad', title: 'x' }] } });

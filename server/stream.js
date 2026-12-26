@@ -8,6 +8,7 @@ const plex = require('./plextv');
 const library = require('./library');
 const auth = require('./auth');
 const loudness = require('./loudness');
+const limit = require('./limit');
 
 // The stream budget, in H.264 canvas streams (~0.06 core each: decode and encode both on
 // the iGPU). An MPEG-1 stream (the fallback for cars that can't decode H.264) costs about
@@ -132,6 +133,9 @@ function slot(sid) {
   return active.get(sid);
 }
 
+// For the limit per person (limit.js); a Watch Party's streams have no person.
+limit.count(() => [...active.values()].filter((s) => s.who && s.video && !s.video.stopping).map((s) => s.who));
+
 function kill(proc) {
   if (!proc || proc.stopping) return;
   proc.stopping = true; // also once it's gone: what it said about the closed connection is moot
@@ -248,6 +252,7 @@ async function startVideo(sink, sid, session, id, q, rawOffset, opts = {}) {
   }
   // Counted from now, so starts that overlap the Plex lookup below can't all fit.
   s.weight = WEIGHT[codec];
+  s.who = session.userId ? limit.playerOf(session, sid, opts.device) : null;
   s.reserved = true;
   let src;
   try {
@@ -455,7 +460,7 @@ const wrap = (fn) => (req, res) =>
   fn(req, res).catch((e) => {
     const status = [400, 404, 429].includes(e.status) ? e.status : 502;
     if (status === 502) console.error('[stream]', e.message);
-    if (!res.headersSent) res.status(status).json({ error: status === 502 ? 'Plex request failed' : status === 429 ? 'Too many people are watching' : 'Not available' });
+    if (!res.headersSent) res.status(status).json({ error: status === 502 ? 'Plex request failed' : status === 429 ? (e.limit ? e.message : 'Too many people are watching') : 'Not available' });
   });
 
 const router = express.Router();
@@ -467,9 +472,11 @@ router.get('/video', wrap(async (req, res) => {
   if (!auth.sameOrigin(req)) return res.status(403).json({ error: 'Bad origin' });
   if (!library.isKey(req.query.id)) return res.status(400).json({ error: 'Bad id' });
   const buffer = Math.min(60, Math.max(0, Math.round(Number(req.query.buffer) || 0)));
+  const device = plex.cleanDevice({ id: req.query.device, name: req.query.dname }, req.ip);
+  await limit.allow(req.session, req.sid, device);
   await startVideo(socketSink(res), req.sid, req.session, req.query.id, qualityOf(req.query.q), req.query.offset,
     { codec: req.query.codec, audio: true, buffer, sound: soundOf(req.query.sound), trim: trimOf(req.query.trim), audioIndex: /^\d{1,3}$/.test(req.query.audio || '') ? Number(req.query.audio) : null,
-      device: plex.cleanDevice({ id: req.query.device, name: req.query.dname }, req.ip) });
+      device });
 }));
 
 // What the player needs before starting: title, duration, resume point, next episode.

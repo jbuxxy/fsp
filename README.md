@@ -156,6 +156,7 @@ In the car, open the address in the browser. The car signs in with a code you en
 | `HWACCEL` | *(empty)* | `vaapi` to decode and encode on an Intel iGPU |
 | `VAAPI_DEVICE` | `/dev/dri/renderD128` | |
 | `MAX_STREAMS` | `3` | Canvas streams at once, in H.264 units (MPEG-1 counts 6; the first stream always fits) |
+| `USER_STREAMS` | `2` | Streams each person may have at once, FSP and Plex's own apps together (`0`: no limit; the owner has none). Needs the owner signed in to FSP |
 | `REMOTE_MAX_KBPS` | `8000` | Bitrate cap for viewers outside your network (match Plex's remote streaming limit) |
 | `PORT` | `8742` | |
 | `PUBLIC_URL` | *(from the request)* | FSP's public address, if the proxy doesn't pass the right host |
