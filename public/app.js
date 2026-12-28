@@ -210,12 +210,12 @@
   function playAsk(m) { return '#/play/' + m.id + (m.viewOffset > 0 ? '?ask=1' : '?t=0'); }
 
   var toastTimer;
-  function toast(msg) {
+  function toast(msg, ms) {
     var t = document.getElementById('toast');
     t.textContent = msg;
     t.classList.add('on');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('on'); }, 3500);
+    toastTimer = setTimeout(function () { t.classList.remove('on'); }, ms || 3500);
   }
 
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
@@ -2071,7 +2071,8 @@
   // (server/screens.js, shared with BuxTV). A follower starts muted, its controls are locked,
   // its progress isn't sent to Plex, and a bar at the top makes it the primary (the sound
   // moves with the lead) or stops following. The car's player restarts its stream at the
-  // primary's place when more than 2 s off (allowing for how long a start takes here); a
+  // primary's place when more than 2 s off (allowing for how long a start takes here), and
+  // moves within what it has in hand when less (see nudge); a
   // <video> moves when more than half a second off.
   var SCREEN_ID = (function () {
     try {
@@ -2083,7 +2084,7 @@
   var S = {
     role: null, primary: null, device: '', others: [], lag: 0, slot: null, bar: null,
     internal: false, opening: null, quiet: false, closed: false,
-    lead: 1.5, restart: null, sayTimer: null, timer: null, es: null,
+    lead: 1.5, restart: null, offs: [], sayTimer: null, timer: null, es: null,
   };
   var LOCKED = 'This screen is following another. Tap Stop Following to choose your own.';
   function locked() {
@@ -2098,6 +2099,14 @@
   }
   function titleOf(p) { return p.info ? (p.info.type === 'episode' ? p.info.grandparentTitle + ' · ' + epCode(p.info) : p.info.title) : ''; }
 
+  // Where this screen is, for keeping in step: by the car player's own clock (the sound's
+  // place in the stream). position() counts pictures, which is off by any that were lost.
+  function place(p) {
+    var j = p.jsm, v = j && j.video, t = j && j.steady && j.steady.time();
+    if (p.native || p.seekTarget != null || !p.playing || !p.frames || t == null || !v || v.firstPts == null) return position(p);
+    return p.vOff + t - v.firstPts;
+  }
+
   // What this screen plays, to the server (and from there to its followers).
   function say() {
     clearTimeout(S.sayTimer);
@@ -2108,7 +2117,7 @@
     var playing = !p || !p.info || !shown ? null : p.pre ? {
       ch: p.pre.id, name: titleOf(p.pre), pos: p.pre.offset || 0, paused: true, muted: !!p.muted, video: !!p.native,
     } : {
-      ch: p.id, name: titleOf(p), pos: +position(p).toFixed(3) + S.lag,
+      ch: p.id, name: titleOf(p), pos: +place(p).toFixed(3) + S.lag,
       paused: !p.playing || !!p.ended, muted: !!p.muted, video: !!p.native,
     };
     fetch('/api/screens/now', {
@@ -2152,7 +2161,7 @@
     S.role = m.role;
     S.primary = m.role === 'follower' ? m.primary : null;
     if (m.device) S.device = m.device;
-    S.restart = null;
+    S.restart = null; S.offs = [];
     if (m.role !== 'follower') { S.last = null; if (P && P.ui.video) P.ui.video.playbackRate = 1; }
     if (m.role === 'follower' && was !== 'follower') {
       if (P) { P.muted = true; applySound(P); }
@@ -2190,8 +2199,9 @@
     }
     if (!p.info || p.pre) return; // still opening
     if (S.pausedNext) { S.pausedNext = false; if (o.paused && p.playing) asFollow(function () { togglePlay(p); }); }
-    var at = position(p), by = target - at;
+    var at = place(p), by = target - at;
     if (o.paused) {
+      S.offs = [];
       if (p.playing) asFollow(function () { togglePlay(p); });
       if (Math.abs(by) > 1) asFollow(function () { seek(p, target); });
       return;
@@ -2210,10 +2220,25 @@
       S.lead = Math.max(0, Math.min(8, S.lead + by));
       S.restart = null;
     }
-    if (Math.abs(by) <= 2) return;
+    if (Math.abs(by) <= 2) return nudge(p, by);
+    S.offs = [];
     if (last && Date.now() - last.at < 10000) return;
     S.restart = { at: Date.now() };
     asFollow(function () { start(p, target + S.lead); });
+  }
+
+  // The car's player, off by less than 2 s: moved within what it has in hand, with no new
+  // stream. Only when three readings in a row agree it's over 0.3 s off (one alone may be a
+  // slow moment on the network), and by their middle one.
+  function nudge(p, by) {
+    S.offs.push(by);
+    if (S.offs.length < 3) return;
+    var o = S.offs.slice().sort(function (a, b) { return a - b; });
+    S.offs.shift();
+    if (o[2] - o[0] > 0.4 || Math.min(Math.abs(o[0]), Math.abs(o[2])) < 0.3 || o[0] * o[2] < 0) return;
+    if (!p.jsm || !p.jsm.steady || !p.jsm.steady.shift(o[1])) return;
+    S.offs = [];
+    p.lastFrame = Date.now() + Math.max(0, -o[1]) * 1000; // (holding still isn't a stall)
   }
 
   // A phone or computer following: every second, from the primary's last known place carried
@@ -2253,8 +2278,11 @@
     }).catch(function (e) { toast(e.message); });
   }
   function makePrimary() {
+    var fromCar = IS_TESLA && S.device === 'Tesla'; // the car's other seat had the sound
     api('/api/screens/primary', { method: 'POST', body: { screen: SCREEN_ID } }).then(function (r) {
       if (r.me) applyRole(r.me);
+      // The car plays one seat's sound, by its own Front/Rear setting, which a page can't change
+      if (r.ok && fromCar) toast("This screen leads now. No sound? Switch the car's audio to this seat (Front or Rear, on the car's media card).", 10000);
       say(); // (its followers go by this one's place from now)
     }).catch(function (e) { toast(e.message); });
   }

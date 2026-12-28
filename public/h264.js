@@ -703,14 +703,28 @@
       if (s.src) { try { s.src.stop(); s.src.disconnect(); } catch (e) { /* done */ } s.src = null; }
     });
   };
-  Steady.prototype.play = function () {
+  // hold: seconds of silence (and a still picture) first (see shift).
+  Steady.prototype.play = function (hold) {
     var film = this.film, ctx = this.player.audioOut.context, self = this;
     this.cAt = performance.now() / 1000; // the stuck-clock check starts afresh
     this.cLast = 0;
-    this.next = ctx.currentTime + 0.05;
+    this.next = ctx.currentTime + 0.05 + (hold || 0);
     this.segs = this.segs.filter(function (s) { return s.pts + s.dur > film; });
     this.segs.forEach(function (s, i) { self.start(s, self.next, i === 0 ? Math.max(0, film - s.pts) : 0); });
     this.emit('playing');
+  };
+  // Moves by a second or two without a new stream, to line up with another screen: ahead by
+  // skipping sound already decoded (the pictures catch up by themselves), back by holding
+  // still that long. False when it can't (not playing, or too little in hand).
+  Steady.prototype.shift = function (by) {
+    if (this.state !== 'playing') return false;
+    var t = this.time(), last = this.segs[this.segs.length - 1];
+    if (t == null || !last) return false;
+    if (by > 0 && (last.pts + last.dur < t + by + 0.3 || this.have(t) < by + START)) return false;
+    this.stopAll();
+    this.film = t + Math.max(0, by);
+    this.play(Math.max(0, -by));
+    return true;
   };
   // Stops where it is, keeping what's decoded but not heard.
   Steady.prototype.pause = function () {
