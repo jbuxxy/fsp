@@ -39,14 +39,47 @@ function slim(m) {
   };
 }
 
+const names = (list, n) => (list || []).slice(0, n).map((x) => x.tag);
+// The title's theme music (an episode's or a season's is its show's), as Plex keeps it.
+const THEME = /^\/library\/metadata\/\d+\/theme\/(\d+)$/;
+const themePath = (m) => [m.theme, m.parentTheme, m.grandparentTheme].find((t) => THEME.test(t || '')) || null;
+// The title drawn as its own logo (a transparent picture), from Plex.
+function logoPath(m) {
+  const l = m.type === 'episode' ? null : (m.Image || []).find((i) => i.type === 'clearLogo');
+  return l && /^\/library\/metadata\/\d+\/clearLogo\/\d+$/.test(l.url || '') ? l.url : null;
+}
+// The backdrop's own colors, worked out by Plex: [left, right], or null.
+function colors(m) {
+  const c = m.UltraBlurColors || {};
+  const two = [c.bottomLeft, c.bottomRight];
+  return two.every((x) => /^[0-9a-f]{6}$/i.test(x || '')) ? two.map((x) => `#${x}`) : null;
+}
+
 function detail(m) {
+  const media = (m.Media || [])[0] || {};
+  const theme = themePath(m);
   return {
     ...slim(m),
+    tagline: m.tagline,
+    studio: m.studio,
+    directors: names(m.Director, 2),
+    logo: logoPath(m),
+    colors: colors(m),
+    // Its own address per version of the music, so browsers can keep it. themeId: the same
+    // for a show and its episodes, so moving between them doesn't start it again.
+    theme: theme && isKey(m.ratingKey) ? `/api/item/${m.ratingKey}/theme?v=${THEME.exec(theme)[1]}` : null,
+    themeId: theme,
+    channels: media.audioChannels,
+    cast: (m.Role || []).slice(0, 20).map((r) => ({
+      name: r.tag,
+      role: r.role,
+      thumb: /^https:\/\/metadata-static\.plex\.tv\/[\w/.-]+$/.test(r.thumb || '') ? r.thumb : null,
+    })),
     summary: m.summary,
     contentRating: m.contentRating,
     genres: (m.Genre || []).slice(0, 3).map((g) => g.tag),
     rating: m.audienceRating || m.rating,
-    resolution: m.Media && m.Media[0] && m.Media[0].videoResolution,
+    resolution: media.videoResolution,
   };
 }
 
@@ -327,6 +360,61 @@ router.get('/item/:id', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// Rows of titles that go with this one: its collection, more with the same people, similar
+// shows. Only from libraries this person is shown, and each title in one row only.
+router.get('/item/:id/related', wrap(async (req, res) => {
+  if (!isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
+  const token = req.session.serverToken;
+  const [mc, visible] = await Promise.all([
+    plex.pms(`/hubs/metadata/${req.params.id}/related?${new URLSearchParams({ count: 16 })}`, token),
+    visibleSections(token),
+  ]);
+  const shown = new Set(visible.map((s) => s.id));
+  const seen = new Set([req.params.id]);
+  const hubs = [];
+  for (const h of (mc.MediaContainer && mc.MediaContainer.Hub) || []) {
+    const list = (h.Metadata || []).filter((m) => BROWSABLE.has(m.type) && !seen.has(m.ratingKey)
+      && (m.librarySectionID == null || shown.has(String(m.librarySectionID))));
+    if (!list.length) continue;
+    list.forEach((m) => seen.add(m.ratingKey));
+    hubs.push({ id: h.hubIdentifier, title: h.title, key: null, items: list.map(slim) });
+    if (hubs.length === 3) break;
+  }
+  res.json({ hubs });
+}));
+
+// The title's theme music, a few MB at most. Plex calls every theme audio/mpeg3, though
+// many are MP4 or Opus, which some browsers then refuse: the type is told from the file's
+// first bytes. Ranges are answered because Safari only plays sound that can be asked for in parts.
+const THEME_MAX = 40e6;
+function soundType(b) {
+  if (b.toString('latin1', 4, 8) === 'ftyp') return 'audio/mp4';
+  const four = b.toString('latin1', 0, 4);
+  if (four === 'OggS') return 'audio/ogg';
+  if (four === 'fLaC') return 'audio/flac';
+  if (four === 'RIFF') return 'audio/wav';
+  if (b.length > 3 && b.readUInt32BE(0) === 0x1a45dfa3) return 'audio/webm';
+  return 'audio/mpeg';
+}
+router.get('/item/:id/theme', wrap(async (req, res) => {
+  if (!isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
+  const token = req.session.serverToken;
+  const theme = themePath(await getItem(token, req.params.id));
+  if (!theme) return res.status(404).json({ error: 'Not found' });
+  const r = await plex.pms(theme, token, { json: false });
+  if (Number(r.headers.get('content-length')) > THEME_MAX) {
+    await r.body.cancel();
+    return res.status(404).json({ error: 'Not found' });
+  }
+  const b = Buffer.from(await r.arrayBuffer());
+  res.set({ 'Content-Type': soundType(b), 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' });
+  const ranges = req.range(b.length);
+  if (ranges === -1) return res.status(416).set('Content-Range', `bytes */${b.length}`).end();
+  if (!Array.isArray(ranges) || ranges.type !== 'bytes' || ranges.length !== 1) return res.end(b);
+  const { start, end } = ranges[0];
+  res.status(206).set('Content-Range', `bytes ${start}-${end}/${b.length}`).end(b.subarray(start, end + 1));
+}));
+
 router.get('/next/:id', wrap(async (req, res) => {
   if (!isKey(req.params.id)) return res.status(400).json({ error: 'Bad id' });
   const token = req.session.serverToken;
@@ -366,9 +454,11 @@ router.get('/search', wrap(async (req, res) => {
 router.get('/thumb', wrap(async (req, res) => {
   const p = String(req.query.path || '');
   if (!/^\/library\/[\w/.-]+$/.test(p) && !/^\/playlists\/\d+\/composite\/\d+$/.test(p)) return res.status(400).end();
-  const w = Math.min(800, Math.max(40, parseInt(req.query.w, 10) || 240));
+  const w = Math.min(1280, Math.max(40, parseInt(req.query.w, 10) || 240));
   const h = Math.min(1200, Math.max(40, parseInt(req.query.h, 10) || 360));
-  const qs = new URLSearchParams({ width: w, height: h, minSize: 1, upscale: 1, url: p });
+  // A title's logo: whole (not cropped to the size), and PNG to keep it transparent.
+  const logo = /\/clearLogo\/\d+$/.test(p);
+  const qs = new URLSearchParams({ width: w, height: h, minSize: logo ? 0 : 1, upscale: logo ? 0 : 1, url: p, ...(logo ? { format: 'png' } : {}) });
   const r = await plex.pms(`/photo/:/transcode?${qs}`, req.session.serverToken, { json: false });
   res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg');
   res.set('Cache-Control', 'private, max-age=86400');

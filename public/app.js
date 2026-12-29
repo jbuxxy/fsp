@@ -912,7 +912,13 @@
         window.scrollTo(0, y);
       }).catch(noop);
     };
-    api('/api/item/' + id).then(function (m) { renderItem(v, m); }).catch(function (e) {
+    api('/api/item/' + id).then(function (m) {
+      if (viewEl !== v) return;
+      playTheme(m);
+      renderItem(v, m);
+    }).catch(function (e) {
+      if (viewEl !== v) return;
+      stopTheme();
       v.innerHTML = '';
       v.appendChild(el('div', { class: 'detail' }, backBtn(), el('h2', { text: "Couldn't load that title" }), el('div', { class: 'sub', text: e.message })));
     });
@@ -923,18 +929,40 @@
     var isEp = m.type === 'episode';
     var bg = thumb(m.art, 1600, 900);
     var d = el('div', { class: 'detail' + (bg ? ' has-art' : '') });
+    if (m.colors) { // the page takes on the backdrop's colors, below where the picture fades out
+      d.style.setProperty('--c1', m.colors[0]);
+      d.style.setProperty('--c2', m.colors[1]);
+      d.appendChild(el('div', { class: 'detail-glow' }));
+    }
     if (bg) d.appendChild(el('div', { class: 'detail-bg', style: 'background-image:url("' + bg + '")' }));
-    d.appendChild(backBtn());
+    d.appendChild(el('div', { class: 'd-bar' }, backBtn(), m.theme ? themeBtn(m) : null));
 
+    // One quiet line of facts, then what stands out as pills
+    var facts = [];
+    if (m.year) facts.push(m.year);
+    if (m.contentRating) facts.push(m.contentRating);
+    if (m.duration && m.type !== 'show') facts.push(dur(m.duration));
+    if (m.type === 'show' && m.leafCount) facts.push(m.leafCount + (m.leafCount === 1 ? ' episode' : ' episodes'));
+    if (m.genres && m.genres.length) facts.push(m.genres.join(', '));
     var pills = [];
     if (isEp) pills.push(el('span', { class: 'pill gold', text: epCode(m) }));
-    if (m.year) pills.push(el('span', { class: 'pill', text: m.year }));
-    if (m.contentRating) pills.push(el('span', { class: 'pill', text: m.contentRating }));
-    if (m.duration && m.type !== 'show') pills.push(el('span', { class: 'pill', text: dur(m.duration) }));
-    if (m.type === 'show' && m.leafCount) pills.push(el('span', { class: 'pill', text: m.leafCount + ' episodes' }));
-    if (m.resolution) pills.push(el('span', { class: 'pill', text: /^\d+$/.test(m.resolution) ? m.resolution + 'p' : String(m.resolution).toUpperCase() }));
     if (m.rating) pills.push(el('span', { class: 'pill gold' }, icon('star'), ' ' + Number(m.rating).toFixed(1)));
-    (m.genres || []).forEach(function (g) { pills.push(el('span', { class: 'pill', text: g })); });
+    if (m.resolution) pills.push(el('span', { class: 'pill', text: /^\d+$/.test(m.resolution) ? m.resolution + 'p' : String(m.resolution).toUpperCase() }));
+    if (m.channels > 2) pills.push(el('span', { class: 'pill', text: m.channels - 1 + '.1' }));
+    if (m.viewCount && !m.viewOffset && m.playable) pills.push(el('span', { class: 'pill' }, icon('check'), ' Watched'));
+
+    // The title as its own logo when Plex has one; in words otherwise (or if it won't load)
+    var h1 = el('h1', { text: m.title });
+    if (m.logo && m.type !== 'season') {
+      h1 = el('h1', { class: 'd-logo' }, el('img', { src: thumb(m.logo, 800, 320), alt: m.title, onerror: function () {
+        var h = this.parentNode;
+        h.className = '';
+        h.textContent = m.title;
+      } }));
+    }
+    var by = [];
+    if (m.directors && m.directors.length) by.push('Directed by ' + m.directors.join(' & '));
+    if (m.studio) by.push(m.studio);
 
     var actions = el('div', { class: 'row-btns' });
     if (m.playable) {
@@ -951,15 +979,106 @@
       el('div', { class: 'd-poster' }, pic(thumb(m.poster || m.thumb, 560, 840), m.title)),
       el('div', { class: 'd-info' },
         isEp ? el('div', { class: 'eyebrow', text: m.grandparentTitle }) : null,
-        el('h1', { text: m.title }),
-        el('div', { class: 'd-meta' }, pills),
-        m.summary ? el('div', { class: 'd-sum', text: m.summary }) : null,
+        m.type === 'season' && m.parentTitle ? el('div', { class: 'eyebrow', text: m.parentTitle }) : null,
+        h1,
+        m.tagline ? el('div', { class: 'd-tag', text: m.tagline }) : null,
+        facts.length ? el('div', { class: 'd-facts', text: facts.join('  ·  ') }) : null,
+        pills.length ? el('div', { class: 'd-meta' }, pills) : null,
+        m.summary ? el('div', { class: 'd-sum', text: m.summary, onclick: function () { this.classList.toggle('all'); } }) : null,
+        by.length ? el('div', { class: 'd-by', text: by.join('  ·  ') }) : null,
+        m.playable && m.viewOffset > 0 ? el('div', { class: 'd-prog' }, el('div', { class: 'bar' }, el('i', { style: 'width:' + pct(m) + '%' })), el('span', { text: left(m) })) : null,
         actions)));
     v.appendChild(d);
 
-    if (m.type === 'show') showSeasons(v, m, actions);
-    else if (m.type === 'season') v.appendChild(episodeList(m.children || [], actions));
+    // (Inside .detail, so its colors carry on behind them)
+    if (m.type === 'show') showSeasons(d, m, actions);
+    else if (m.type === 'season') d.appendChild(episodeList(m.children || [], actions));
+    if (m.cast && m.cast.length) add(d, castRail(m.cast));
+    if (m.type === 'movie' || m.type === 'show') showRelated(v, d, m);
   }
+
+  function castRail(cast) {
+    return [el('div', { class: 'section-title' }, 'Cast'), el('div', { class: 'rail cast' }, cast.map(function (c) {
+      var letters = String(c.name || '?').split(/\s+/).map(function (w) { return w.charAt(0); }).slice(0, 2).join('').toUpperCase();
+      return el('div', { class: 'person' },
+        el('div', { class: 'pic' }, pic(c.thumb, letters)),
+        el('div', { class: 't', text: c.name }),
+        c.role ? el('div', { class: 's', text: c.role }) : null);
+    }))];
+  }
+
+  // Its collection, more with the same people, similar shows. Kept for the redraw when the
+  // player closes, so the page doesn't jump.
+  var relatedFor = null, relatedHubs = null;
+  function showRelated(v, d, m) {
+    var slot = el('div');
+    d.appendChild(slot);
+    function fill(hubs) { hubs.forEach(function (h) { add(slot, hubRail(h)); }); }
+    if (relatedFor === m.id) return fill(relatedHubs);
+    api('/api/item/' + m.id + '/related').then(function (r) {
+      relatedFor = m.id; relatedHubs = r.hubs;
+      if (viewEl === v) fill(r.hubs);
+    }).catch(noop); // (an extra: the page is whole without it)
+  }
+
+  // ---------- theme music ----------
+
+  // A title's page plays its theme once, quietly, as Plex does; the button by Back turns it
+  // off (remembered on this device). It stops for the player, on leaving the page, and when
+  // the browser is put away, and doesn't start while another of this person's screens plays
+  // (in the car, both share the speakers).
+  var T = null; // { id, audio, timer }
+  var THEME_VOL = 0.35;
+  function themeOn() { return store('fsp_theme') !== '0'; }
+  function playTheme(m, asked) {
+    if (T && T.id === m.themeId && !asked) return; // a show, then its episode: it plays on
+    stopTheme();
+    if (!m.theme || !themeOn() || P || document.visibilityState === 'hidden') return;
+    if (!asked && (S.role === 'follower' || S.others.some(function (o) { return o.ch && !o.paused; }))) return;
+    var a = new Audio();
+    var t = T = { id: m.themeId, audio: a, timer: null };
+    a.volume = 0;
+    a.src = m.theme;
+    a.addEventListener('playing', function () { if (T === t) { fadeTheme(t, THEME_VOL); paintTheme(); } });
+    a.addEventListener('ended', function () { if (T === t) paintTheme(); });
+    a.addEventListener('error', function () { if (T === t) stopTheme(); });
+    var started = a.play();
+    // (Refused: the browser wants a tap on the page first. The button is one.)
+    if (started) started.catch(function () { if (T === t) stopTheme(); });
+  }
+  function fadeTheme(t, to, done) {
+    clearInterval(t.timer);
+    var step = (to - t.audio.volume) / 12;
+    var n = 0;
+    t.timer = setInterval(function () {
+      t.audio.volume = Math.max(0, Math.min(1, ++n >= 12 ? to : t.audio.volume + step));
+      if (n >= 12) { clearInterval(t.timer); if (done) done(); }
+    }, 50);
+  }
+  // fade: leaving for another page. Otherwise at once (the player's sound is next).
+  function stopTheme(fade) {
+    var t = T;
+    if (!t) return;
+    T = null;
+    function end() { clearInterval(t.timer); t.audio.pause(); t.audio.removeAttribute('src'); t.audio.load(); }
+    if (fade && !t.audio.paused) fadeTheme(t, 0, end); else end();
+    paintTheme();
+  }
+  function themePlaying() { return !!T && !T.audio.paused && !T.audio.ended; }
+  function themeBtn(m) {
+    return el('button', { class: 'icon-btn theme-btn' + (themePlaying() ? ' on' : ''), 'aria-label': 'Theme Music', 'aria-pressed': String(themePlaying()), onclick: function () {
+      if (themePlaying()) { store('fsp_theme', '0'); stopTheme(); } else { store('fsp_theme', '1'); playTheme(m, true); }
+    } }, icon(themePlaying() ? 'vol' : 'volOff'));
+  }
+  function paintTheme() {
+    var b = document.querySelector('.theme-btn'), on = themePlaying();
+    if (!b) return;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    setIcon(b, on ? 'vol' : 'volOff');
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') stopTheme(); });
+  window.addEventListener('pagehide', function () { stopTheme(); });
 
   function showSeasons(v, show, actions) {
     var seasons = (show.children || []).filter(function (c) { return c.type === 'season'; });
@@ -1040,6 +1159,7 @@
   function openPlayer(id, t, ask) {
     if (P && P.id === id) return;
     closePlayer();
+    stopTheme();
     var p = P = {
       // Canvas (the car): a remembered choice, else 1080p on newer cars (AMD) and 720p on
       // older or unknown ones; H.264 unless this car had to fall back to MPEG-1 (720p).
@@ -1219,7 +1339,8 @@
     u.pipBtn = canPip(p) ? el('button', { class: 'icon-btn', 'aria-label': 'Picture in Picture', onclick: function (e) { e.stopPropagation(); enterPip(p); } }, icon('pip')) : null;
     u.fsBtn = !IS_TESLA && (CAN_FULLSCREEN || (p.native && IS_TOUCH)) ? el('button', { class: 'icon-btn', 'aria-label': 'Fullscreen', onclick: function (e) { e.stopPropagation(); playerFullscreen(p); } }, icon(inFullscreen() ? 'fsExit' : 'fs')) : null;
 
-    u.ui = el('div', { class: 'p-ui' },
+    // (asking: only Back and the title until it's settled where to start; start() ends it)
+    u.ui = el('div', { class: 'p-ui' + (p.ask ? ' asking' : '') },
       el('div', { class: 'p-top' },
         el('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: goBack }, icon('back')),
         el('div', { class: 'p-title' }, u.title, u.sub),
@@ -1262,6 +1383,7 @@
     bindScrub(p);
     p.tick = setInterval(function () { tick(p); }, 250);
     p.keys = function (e) {
+      if (u.ui.classList.contains('asking') && e.key !== 'Escape') return;
       if (e.key === ' ' || e.key === 'k') { e.preventDefault(); togglePlay(p); }
       else if (e.key === 'ArrowLeft') skip(p, -10);
       else if (e.key === 'ArrowRight') skip(p, 10);
@@ -1439,6 +1561,7 @@
 
   function start(p, sec) {
     sayNow();
+    p.ui.ui.classList.remove('asking');
     if (p.native) return nStart(p, sec);
     stopStreams(p, true);
     hideMessage(p);
@@ -2385,6 +2508,8 @@
     var params = new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : '');
     var closed = path[0] !== 'play' ? closePlayer(true) : null;
     [].forEach.call(document.querySelectorAll('.scrim'), function (x) { x.remove(); }); // close the account menu
+    if (path[0] === 'play') stopTheme();
+    else if (path[0] !== 'item') stopTheme(true); // (from one title to another: playTheme decides)
     if (!me) return;
     var key = path[0] === 'play' ? lastView : h;
     if (path[0] === 'play' && S.role === 'follower' && path[1] !== S.opening && !(P && P.id === path[1])) {

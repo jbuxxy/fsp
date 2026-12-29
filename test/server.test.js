@@ -368,6 +368,33 @@ test('the sound: boost by default, night, the film\'s mix; a sound track picked 
   assert.deepEqual(maps(await run('&audio=9')), ['0:V:0', '0:1'], 'not a track this title has');
 });
 
+test("a title's page: logo, cast and colors, only as Plex should give them; related titles once each", async (t) => {
+  const { srv } = await setup(t);
+  const owner = { cookie: srv.cookie.owner };
+  const m = await json(get(srv, '/api/item/10', owner));
+  assert.equal(m.tagline, 'Why are they here?');
+  assert.equal(m.logo, '/library/metadata/10/clearLogo/99');
+  assert.equal(m.colors, null, 'not both real colors: none');
+  assert.deepEqual(m.cast.map((c) => [c.name, c.thumb]), [['Amy Adams', 'https://metadata-static.plex.tv/a/people/a.jpg'], ['Extra', null]], "pictures only from Plex's own site");
+  const { hubs } = await json(get(srv, '/api/item/10/related', owner));
+  assert.deepEqual(hubs.map((h) => [h.title, h.items.map((i) => i.id)]), [['Its Collection', ['11']]], 'not itself, not twice, not the 4K copy');
+});
+
+test('theme music: its real type, whole or in parts; none for a title without one', async (t) => {
+  const { srv } = await setup(t);
+  const owner = { cookie: srv.cookie.owner };
+  const { theme } = await json(get(srv, '/api/item/10', owner));
+  assert.equal(theme, '/api/item/10/theme?v=99');
+  const all = await get(srv, theme, owner);
+  assert.deepEqual([all.status, all.headers.get('content-type'), (await all.arrayBuffer()).byteLength], [200, 'audio/mp4', 100]);
+  const part = await get(srv, theme, { ...owner, range: 'bytes=0-1' });
+  assert.deepEqual([part.status, part.headers.get('content-range')], [206, 'bytes 0-1/100']);
+  assert.equal((await part.arrayBuffer()).byteLength, 2);
+  assert.equal((await json(get(srv, '/api/item/11', owner))).theme, null);
+  assert.equal((await get(srv, '/api/item/11/theme', owner)).status, 404);
+  assert.equal((await get(srv, theme)).status, 401, 'signed in only');
+});
+
 test('a library page: sorted, filtered, its genres and where each letter starts', async (t) => {
   const { plex, srv } = await setup(t);
   const owner = { cookie: srv.cookie.owner };

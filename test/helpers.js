@@ -28,7 +28,10 @@ function media(height, codec = 'h264') {
   }];
 }
 const ITEMS = {
-  10: { ratingKey: '10', type: 'movie', title: 'Arrival', guid: 'plex://movie/a', librarySectionID: 1, duration: 6000000, Media: media(1080) },
+  10: { ratingKey: '10', type: 'movie', title: 'Arrival', guid: 'plex://movie/a', librarySectionID: 1, duration: 6000000, Media: media(1080),
+    tagline: 'Why are they here?', theme: '/library/metadata/10/theme/99', Image: [{ type: 'clearLogo', url: '/library/metadata/10/clearLogo/99' }],
+    UltraBlurColors: { bottomLeft: '102030', bottomRight: 'red;}' },
+    Role: [{ tag: 'Amy Adams', role: 'Louise', thumb: 'https://metadata-static.plex.tv/a/people/a.jpg' }, { tag: 'Extra', thumb: 'https://elsewhere.example/x.jpg' }] },
   90: { ratingKey: '90', type: 'clip', title: 'Studio Logo', duration: 8000, Media: media(1080) },
   11: { ratingKey: '11', type: 'movie', title: 'Brave', guid: 'plex://movie/b', librarySectionID: 1, duration: 5000000, Media: media(720),
     Marker: [{ type: 'credits', startTimeOffset: 4700000, endTimeOffset: 4800000 }, { type: 'credits', startTimeOffset: 4900000, endTimeOffset: 5000000, final: true }] },
@@ -41,6 +44,7 @@ const ITEMS = {
   42: { ratingKey: '42', type: 'episode', title: 'Hospital', index: 2, parentIndex: 1, parentRatingKey: '31', grandparentRatingKey: '30', Media: media(1080) },
   43: { ratingKey: '43', type: 'episode', title: 'Dance Mode', index: 1, parentIndex: 2, parentRatingKey: '32', grandparentRatingKey: '30', Media: media(1080) },
 };
+const THEME = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypdash'), Buffer.alloc(88)]); // an MP4's first bytes
 const CHILDREN = { 30: ['31', '32'], 31: ['41', '42'], 32: ['43'] };
 const SECTIONS = { 1: ['10', '11'], 2: ['20'], 3: ['30'] };
 
@@ -116,6 +120,14 @@ async function fakePlex() {
       if (!movie) return res.writeHead(400).end();
       if (searchParams.get('extrasPrefixCount') !== '0') return res.writeHead(400).end(); // no trailers asked for
       return json({ MediaContainer: { Metadata: movie.type === 'movie' ? [ITEMS[90], movie] : [movie] } });
+    }
+    if (pathname === '/library/metadata/10/theme/99') return res.writeHead(200, { 'content-type': 'audio/mpeg3' }).end(THEME); // (as Plex labels them all)
+    if (pathname === '/hubs/metadata/10/related') {
+      return json({ MediaContainer: { Hub: [
+        { hubIdentifier: 'a', title: 'Its Collection', Metadata: [ITEMS[10], ITEMS[11]] },
+        { hubIdentifier: 'b', title: 'The Same Again', Metadata: [ITEMS[11]] },
+        { hubIdentifier: 'c', title: 'The 4K Copy', Metadata: [ITEMS[20]] },
+      ] } });
     }
     if (pathname === '/library/all') return list(Object.keys(ITEMS).filter((id) => ITEMS[id].guid === searchParams.get('guid')));
     if (pathname === '/:/timeline' || pathname === '/:/scrobble') return res.writeHead(200).end();

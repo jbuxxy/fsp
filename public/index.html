@@ -181,19 +181,38 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 @keyframes shimmer{from{background-position:100% 0}to{background-position:0 0}}
 
 /* detail */
-.detail{position:relative; margin:0 calc(-1 * var(--pad)); padding:24px var(--pad) 0; min-height:60vh; isolation:isolate}
-.detail-bg{position:absolute; inset:0 0 auto 0; height:80vh; z-index:-2; background-size:cover; background-position:center 20%; mask-image:linear-gradient(#000 30%,transparent); -webkit-mask-image:linear-gradient(#000 30%,transparent); opacity:.55}
-.detail-bg::after{content:''; position:absolute; inset:0; background:linear-gradient(90deg,var(--bg) 5%,rgba(11,11,16,.4) 60%,rgba(11,11,16,.1))}
-.back{margin-bottom:20px}
+.detail{position:relative; margin:-8px calc(-1 * var(--pad)) 0 min(calc(-1 * var(--pad)), -48px); padding:24px var(--pad) 40px max(var(--pad), 48px); min-height:calc(100vh - 100px); isolation:isolate; --c1:#0b0b10; --c2:#0b0b10}
+.detail-bg{position:absolute; inset:0 0 auto 0; height:min(86vh,900px); z-index:-1; background-size:cover; background-position:center 20%; mask-image:linear-gradient(#000 45%,transparent); -webkit-mask-image:linear-gradient(#000 45%,transparent)}
+.detail-bg::after{content:''; position:absolute; inset:0; background:linear-gradient(90deg,rgba(11,11,16,.94) 0%,rgba(11,11,16,.84) 55%,rgba(11,11,16,.3) 100%),linear-gradient(0deg,rgba(11,11,16,.7),transparent 55%)}
+.detail-glow{position:absolute; inset:0; z-index:-2; opacity:.55; background:radial-gradient(70% 700px at 0% 640px,var(--c1),transparent 75%),radial-gradient(70% 800px at 100% 760px,var(--c2),transparent 75%)}
+.d-bar{display:flex; justify-content:space-between; align-items:center; margin-bottom:20px}
+.d-bar .back{margin:0}
+.theme-btn{color:var(--muted)}
+.theme-btn.on{color:var(--gold-2); border-color:rgba(229,160,13,.4)}
 .d-wrap{display:flex; gap:clamp(20px,4vw,48px); align-items:flex-end}
 .d-poster{flex:0 0 clamp(170px,22vw,280px); aspect-ratio:2/3; border-radius:var(--r-lg); overflow:hidden; background:var(--glass); box-shadow:0 30px 60px -20px rgba(0,0,0,.9); position:relative}
 .d-poster img{width:100%; height:100%; object-fit:cover}
 .d-info{flex:1; min-width:0; padding-bottom:6px}
 .d-info h1{font-size:clamp(32px,4.6vw,60px); line-height:1.02; letter-spacing:-.035em; font-weight:800}
+.d-logo img{display:block; max-width:min(100%,520px); max-height:clamp(90px,20vh,190px); object-fit:contain; object-position:left bottom; filter:drop-shadow(0 6px 24px rgba(0,0,0,.6))}
+.d-tag{margin-top:14px; font-size:21px; font-weight:600; color:#e9e9ef}
+.d-facts{margin-top:14px; font-size:18px; font-weight:600; color:#d4d4dc; white-space:pre-wrap}
+.d-by{color:var(--muted); font-size:16px; font-weight:600; margin:-10px 0 24px; white-space:pre-wrap}
+.d-prog{display:flex; align-items:center; gap:14px; margin-bottom:22px; font-size:16px; font-weight:700; color:#d4d4dc}
+.d-prog .bar{flex:0 1 420px; height:6px; border-radius:6px; background:rgba(255,255,255,.18); overflow:hidden}
+.d-prog .bar i{display:block; height:100%; background:linear-gradient(90deg,var(--gold-2),var(--gold))}
 .d-meta{display:flex; flex-wrap:wrap; gap:10px; margin:16px 0}
+.pill svg{vertical-align:-.12em}
 .pill{padding:6px 14px; border-radius:999px; background:var(--glass-2); border:1px solid var(--line); font-size:16px; font-weight:600; color:#dcdce4}
 .pill.gold{color:var(--gold-2); border-color:rgba(229,160,13,.4)}
 .d-sum{color:#c8c8d2; font-size:18px; max-width:760px; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; margin-bottom:26px}
+.d-sum.all{display:block}
+.person{flex:0 0 132px; min-width:0; scroll-snap-align:start; text-align:center}
+.person .pic{position:relative; width:112px; height:112px; margin:0 auto; border-radius:50%; overflow:hidden; background:var(--glass-2); border:2px solid var(--line)}
+.person .pic img{width:100%; height:100%; object-fit:cover; object-position:center 20%}
+.person .fallback{font-size:30px}
+.person .t{margin-top:10px; font-size:16px; font-weight:700; line-height:1.25}
+.person .s{margin-top:2px; font-size:14px; color:var(--muted); line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
 .seasons{display:flex; gap:12px; overflow-x:auto; padding:4px 0 10px; margin-top:34px; scrollbar-width:none}
 .seasons::-webkit-scrollbar{display:none}
 .seasons .tab{flex-shrink:0}
@@ -362,6 +381,9 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
 #stage canvas, #stage video{background:#000}
 .p-ui{position:absolute; inset:0; display:flex; flex-direction:column; justify-content:space-between; transition:opacity .35s; background:linear-gradient(rgba(0,0,0,.7),transparent 22%,transparent 62%,rgba(0,0,0,.85))}
 .p-ui.off{opacity:0; pointer-events:none}
+.p-ui.asking .p-mid,.p-ui.asking .p-bot{display:none}
+.p-ui.asking{z-index:1; pointer-events:none; background:none} /* Back over the question's shade, the question's buttons through the rest */
+.p-ui.asking .p-top{pointer-events:auto}
 .p-panel.off{opacity:0; pointer-events:none; transition:opacity .3s}
 .p-top{display:flex; align-items:center; gap:18px; padding:22px 28px}
 .p-title{flex:1; min-width:0}
@@ -513,10 +535,21 @@ svg{width:1em;height:1em;fill:currentColor;flex-shrink:0}
   .more{margin-top:24px}
 
   /* detail: backdrop art first, then title, buttons, summary */
-  .detail{padding-top:12px}
-  .detail-bg{height:52vh; opacity:.7}
-  .detail-bg::after{background:linear-gradient(0deg, var(--bg) 0%, rgba(11,11,16,.2) 60%, rgba(11,11,16,0))}
-  .back{margin-bottom:10px}
+  .detail{margin-left:-32px; padding:12px var(--pad) 30px 32px; min-height:0}
+  .detail-bg{height:56vh}
+  .detail-bg::after{background:linear-gradient(0deg, rgba(11,11,16,.92) 0%, rgba(11,11,16,.35) 60%, rgba(11,11,16,.1))}
+  .d-bar{margin-bottom:10px}
+  .d-logo img{max-width:80%; max-height:110px}
+  .d-tag{font-size:17px; margin-top:12px}
+  .d-facts{font-size:14px; margin-top:10px}
+  .d-by{font-size:13px; margin:-6px 0 18px}
+  .d-prog{font-size:14px; margin-bottom:16px}
+  .d-prog .bar{flex:1}
+  .person{flex-basis:92px}
+  .person .pic{width:80px; height:80px}
+  .person .fallback{font-size:22px}
+  .person .t{font-size:13px; margin-top:7px}
+  .person .s{font-size:12px}
   .detail.has-art .d-poster{display:none}
   .detail.has-art .d-wrap{padding-top:26vh}
   .d-wrap{flex-direction:column; align-items:stretch; gap:16px}
