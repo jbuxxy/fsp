@@ -32,6 +32,8 @@ app.get('/healthz', (req, res) => res.send('ok'));
 // for days) can notice a new one and reload itself.
 const BUILD = require('crypto').createHash('sha1')
   .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js')))
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'h264.js')))
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'h264-worker.js')))
   .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html')))
   .digest('hex').slice(0, 12);
 app.get('/version', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ build: BUILD }); });
@@ -183,7 +185,10 @@ app.use('/api', api);
 
 // The page itself, with this site's absolute URL in the link-preview tags
 // (iMessage and friends need absolute og:image URLs).
-const INDEX_HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+// Its scripts carry the build in their address: Cloudflare tells browsers to keep .js files
+// for 4 hours whatever FSP says, so a reloaded page (the car's) ran the old app.js.
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8')
+  .replace(/(<script src="\/[\w.-]+\.js)"/g, `$1?v=${BUILD}"`);
 app.get(['/', '/index.html'], (req, res) => {
   const origin = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
   res.set('Cache-Control', 'no-cache');
