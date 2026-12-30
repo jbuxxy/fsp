@@ -1399,6 +1399,7 @@
   // subtitles panel open, after 8 s, and the panel fades with them (in the car nobody
   // wants to reach over to close it).
   function showUI(p) {
+    if (S.internal && p.ui.ui.classList.contains('off')) return; // (following: not touched, so not woken)
     p.ui.ui.classList.remove('off');
     clearTimeout(p.uiTimer);
     if (p.playing) p.uiTimer = setTimeout(function () { fadeUI(p); }, p.ui.panel ? 8000 : 4500);
@@ -1536,7 +1537,7 @@
     if (p.native) return p.ui.video && p.ui.video.readyState && p.hlsQ ? p.ui.video.currentTime : p.offset;
     if (p.seekTarget != null) return p.seekTarget;
     if (!p.playing) return p.offset;
-    if (p.frames > 0) return p.vOff + p.frames / ((p.info && p.info.fps) || FPS);
+    if (p.frames > 0) return p.vOff + (p.frames + (p.skipped || 0)) / ((p.info && p.info.fps) || FPS);
     return p.offset;
   }
 
@@ -1552,7 +1553,8 @@
       if (P !== p || p.leveled) return;
       api('/api/leveled/' + p.id + '?q=' + p.q + (p.audio != null ? '&audio=' + p.audio : '')).then(function (r) {
         if (P !== p) return;
-        if (!r.leveled) return watchLevel(p);
+        // (A muted follower: not worth a new stream, unless it comes to lead)
+        if (!r.leveled || (S.role === 'follower' && p.muted)) return watchLevel(p);
         p.leveled = true;
         if (p.playing && !p.ended && p.sound !== 0 && p.jsm) start(p, position(p));
       }).catch(function () { if (P === p) watchLevel(p); });
@@ -1565,7 +1567,7 @@
     if (p.native) return nStart(p, sec);
     stopStreams(p, true);
     hideMessage(p);
-    p.offset = sec; p.frames = 0; p.lastFrame = 0; p.stalled = false; p.lowSince = 0;
+    p.offset = sec; p.frames = 0; p.skipped = 0; p.lastFrame = 0; p.stalled = false; p.lowSince = 0;
     hideHint(p);
     p.playing = true; p.ended = false; p.startedAt = Date.now(); p.seekTarget = null;
     setIcon(p.ui.playBtn, 'pause');
@@ -1611,6 +1613,9 @@
         return end && end < p.info.duration / 1000 - 1 ? at(end) : null;
       }),
       fps: (p.info && p.info.fps) || FPS, backend: p.backend,
+      // Following: where to come in, and pictures passed over to get there
+      align: function (film) { return P === p && p.canvas === c ? alignTo(p, film) : 0; },
+      onSkipped: function (n) { if (P === p && p.canvas === c) p.skipped += n; },
       onSoundFull: function () { if (P === p && p.canvas === c) carNote(p, 'sound room full'); },
       onBehind: function () {
         if (P !== p || p.canvas !== c) return;
@@ -1622,7 +1627,7 @@
       // page hidden). Running dry twice in 3 minutes: the connection can't keep up.
       onState: function (state, why) {
         if (P !== p || p.canvas !== c) return;
-        if (state === 'playing') { p.stalled = false; if (p.frames) buffering(p, false); }
+        if (state === 'playing') { p.stalled = false; if (p.frames) buffering(p, false); if (S.role === 'primary') sayNow(); }
         else if (state === 'buffering' && p.frames) buffering(p, true);
         // The device's sound stopped moving (iOS after a lock): a tap starts it anew, here.
         if (why === 'sound') return tapToContinue(p, position(p));
@@ -1715,7 +1720,7 @@
     // A buffered player paused (the page was hidden), or buffering while data still comes:
     // not a lost connection.
     var steady = p.jsm && p.jsm.steady;
-    if (steady && (steady.state === 'paused' || (steady.state === 'buffering' && Date.now() - (p.jsm.source.lastByte || 0) < 15000))) p.lastFrame = Date.now();
+    if (steady && (steady.frozen || steady.state === 'paused' || (steady.state === 'buffering' && Date.now() - (p.jsm.source.lastByte || 0) < 15000))) p.lastFrame = Date.now();
 
     if (p.frames > 0) {
       var since = Date.now() - p.lastFrame;
@@ -2194,9 +2199,8 @@
   // (server/screens.js, shared with BuxTV). A follower starts muted, its controls are locked,
   // its progress isn't sent to Plex, and a bar at the top makes it the primary (the sound
   // moves with the lead) or stops following. The car's player restarts its stream at the
-  // primary's place when more than 2 s off (allowing for how long a start takes here), and
-  // moves within what it has in hand when less (see nudge); a
-  // <video> moves when more than half a second off.
+  // primary's place only when nothing else will do: it plays a little faster or slower until
+  // it's level, and stands still when the primary does (public/follow.js decides).
   var SCREEN_ID = (function () {
     try {
       var id = sessionStorage.getItem('fsp_screen');
@@ -2207,7 +2211,7 @@
   var S = {
     role: null, primary: null, device: '', others: [], lag: 0, slot: null, bar: null,
     internal: false, opening: null, quiet: false, closed: false,
-    lead: 1.5, restart: null, offs: [], sayTimer: null, timer: null, es: null,
+    clock: new Follow.Clock(), f: new Follow.Follower(), sayTimer: null, timer: null, es: null,
   };
   var LOCKED = 'This screen is following another. Tap Stop Following to choose your own.';
   function locked() {
@@ -2240,8 +2244,10 @@
     var playing = !p || !p.info || !shown ? null : p.pre ? {
       ch: p.pre.id, name: titleOf(p.pre), pos: p.pre.offset || 0, paused: true, muted: !!p.muted, video: !!p.native,
     } : {
-      ch: p.id, name: titleOf(p), pos: +place(p).toFixed(3) + S.lag,
-      paused: !p.playing || !!p.ended, muted: !!p.muted, video: !!p.native,
+      ch: p.id, name: titleOf(p), pos: +place(p).toFixed(3) + (S.clock.known() ? 0 : S.lag),
+      paused: !p.playing || !!p.ended || (S.role === 'follower' && !!(S.f.last && S.f.last.paused)), muted: !!p.muted, video: !!p.native,
+      waiting: !!p.playing && !p.native && !(p.frames && p.jsm && (!p.jsm.steady || p.jsm.steady.moving())), // (starting, or run dry)
+      at: S.clock.known() ? S.clock.toServer(Date.now()) : null,
     };
     fetch('/api/screens/now', {
       method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
@@ -2260,8 +2266,9 @@
     if (!me || document.visibilityState === 'hidden') return;
     var sent = Date.now();
     api('/api/screens?screen=' + SCREEN_ID).then(function (r) {
+      S.clock.heard(r.now, sent, Date.now());
       S.lag = Math.min(1, (Date.now() - sent) / 2000);
-      S.others = r.screens.map(function (o) { o.at = Date.now(); o.lag = S.lag; return o; });
+      S.others = r.screens.map(function (o) { o.at = S.clock.toLocal(r.now); return o; });
       // (An event missed: the server's word on this screen's place)
       if (r.me && (r.me.role !== S.role || (r.me.role === 'follower' && r.me.primary !== S.primary))) applyRole(r.me);
       followCard();
@@ -2281,11 +2288,13 @@
   // why: 'gone' or 'left' (the primary is no longer there), or the device that made it so.
   function applyRole(m, why) {
     var was = S.role;
+    // Nothing new (the event stream opened again, as it does on the road): leave the player be
+    if (m.role && m.role === was && (m.role !== 'follower' || m.primary === S.primary)) return;
     S.role = m.role;
     S.primary = m.role === 'follower' ? m.primary : null;
     if (m.device) S.device = m.device;
-    S.restart = null; S.offs = [];
-    if (m.role !== 'follower') { S.last = null; if (P && P.ui.video) P.ui.video.playbackRate = 1; }
+    if (m.role !== 'follower') letGo();
+    S.f.reset();
     if (m.role === 'follower' && was !== 'follower') {
       if (P) { P.muted = true; applySound(P); }
       toast(was === 'primary' ? 'Another screen leads now, so this one follows it, muted.' : 'Following another screen. This one is muted; only the screen it follows has its controls.');
@@ -2306,82 +2315,118 @@
     if (m.role) setTimeout(look, 300); // (who's with it, for the player's chip)
   }
 
-  // Lines this screen up with the primary: o = { ch, name, pos, paused, at (when heard), lag }.
+  // The primary's state: o = { ch, name, pos, paused, waiting, at (when that was so, this
+  // clock) }. Opens what it plays; from then on keepLevel does the rest.
   function followTo(o) {
     if (!o || !o.ch) return;
-    S.last = o;
-    var target = (o.pos || 0) + (o.paused ? 0 : (Date.now() - o.at) / 1000 + (o.lag || 0));
-    var p = P;
+    var f = S.f, p = P;
+    f.hear({ ch: String(o.ch), pos: o.pos || 0, at: o.at, paused: !!o.paused, waiting: !!o.waiting });
     if (!p || p.id !== String(o.ch)) {
       if (S.opening === String(o.ch) && p && p.id === S.opening) return;
       S.opening = String(o.ch);
-      S.restart = { at: Date.now() };
-      location.hash = '#/play/' + o.ch + '?t=' + Math.max(0, target + (o.paused ? 0 : S.lead)).toFixed(1);
-      S.pausedNext = !!o.paused;
+      location.hash = '#/play/' + o.ch + '?t=' + f.startAt(Date.now()).toFixed(1);
       return;
     }
-    if (!p.info || p.pre) return; // still opening
-    if (S.pausedNext) { S.pausedNext = false; if (o.paused && p.playing) asFollow(function () { togglePlay(p); }); }
-    var at = place(p), by = target - at;
-    if (o.paused) {
-      S.offs = [];
-      if (p.playing) asFollow(function () { togglePlay(p); });
-      if (Math.abs(by) > 1) asFollow(function () { seek(p, target); });
-      return;
-    }
+    keepLevel();
+  }
+
+  function followStart(p) {
+    var at = S.f.startAt(Date.now());
+    S.f.settle();
+    asFollow(function () { if (p.native && !p.playing && !p.ended) { p.offset = at; togglePlay(p); } else start(p, at); });
+  }
+  // The film time (a stream's own) as this title's, and how far that is from the primary.
+  function alignTo(p, film) {
+    var v = p.jsm && p.jsm.video;
+    if (S.role !== 'follower' || !S.f.last || S.f.last.ch !== p.id || !v || v.firstPts == null) return 0;
+    return S.f.align(Date.now(), p.vOff + film - v.firstPts);
+  }
+  // No longer following: at normal speed, and playing or paused as the primary was.
+  function letGo() {
+    var p = P, st = p && p.jsm && p.jsm.steady;
+    if (p && p.ui.video) p.ui.video.playbackRate = 1;
+    if (!st) return;
+    st.setRate(1);
+    if (!st.frozen) return;
+    if (S.f.last && S.f.last.paused && p.playing) togglePlay(p);
+    else st.thaw();
+  }
+  function moved(did, by, have) {
+    api('/api/screens/moved', { method: 'POST', body: { dname: DEVICE.name, did: did, by: +by.toFixed(2), have: +have.toFixed(1) } }).catch(noop);
+  }
+
+  // Every second while following, and at each word from the primary.
+  function keepLevel() {
+    var p = P, f = S.f, o = f.last, now = Date.now();
+    if (S.role !== 'follower' || !o || !p || !p.info || p.pre || p.id !== o.ch) return;
     if (p.ended) {
       // (Played to the end here first: back in when the primary went back into it)
-      if (p.info && target < p.info.duration / 1000 - 5) { S.restart = { at: Date.now() }; asFollow(function () { start(p, target + (p.native ? 0 : S.lead)); }); }
+      if (!f.still() && f.target(now) < p.info.duration / 1000 - 5) followStart(p);
       return;
     }
-    if (!p.playing) { S.restart = { at: Date.now() }; asFollow(function () { if (p.native) { p.offset = target; togglePlay(p); } else start(p, target + S.lead); }); return; }
-    if (p.native) return drift();
-    if (!p.frames) return; // (a start still under way)
-    var last = S.restart;
-    if (last && Date.now() - last.at < 30000) {
-      // How far off the last start came out: the next one allows for it
-      S.lead = Math.max(0, Math.min(8, S.lead + by));
-      S.restart = null;
+    if (p.native) return drift(p, now);
+    if (!p.playing) {
+      if (o.paused) return;
+      // (A stream that failed says so on the screen: tried again, but not over and over)
+      if (!p.ui.msg || f.restart(now).restart) followStart(p);
+      return;
     }
-    if (Math.abs(by) <= 2) return nudge(p, by);
-    S.offs = [];
-    if (last && Date.now() - last.at < 10000) return;
-    S.restart = { at: Date.now() };
-    asFollow(function () { start(p, target + S.lead); });
+    var st = p.jsm && p.jsm.steady;
+    if (!st) return;
+    if (st.frozen) {
+      if (f.still()) {
+        p.lastFrame = now;
+        // Paused for long: the stream (a place on the server) is let go
+        if (o.paused && now - S.frozeAt > 300000) return asFollow(function () { togglePlay(p); });
+        // It went elsewhere while paused: a new picture from there
+        if (o.paused && Math.abs(o.pos - S.frozeFor) > 1.5 && f.restart(now).restart) followStart(p);
+        return;
+      }
+      p.lastFrame = now;
+      f.settle();
+      return st.thaw(); // (comes in level: alignTo)
+    }
+    if (!p.frames || !st.moving()) return; // starting, holding still, or run dry: it comes in level by itself
+    var at = place(p), have = st.have(), by = f.by(now, at);
+    var d = f.step({ now: now, place: at, have: have, muted: p.muted });
+    if (d.freeze) { S.frozeAt = now; S.frozeFor = o.pos; st.setRate(1); return st.freeze(); }
+    if (d.restart) { moved('restart', by, have); return followStart(p); }
+    if (d.skip) {
+      st.setRate(1);
+      if (st.shift(d.skip)) {
+        moved(d.skip > 0 ? 'skip' : 'hold', by, have);
+        p.lastFrame = now + Math.max(0, -d.skip) * 1000; // (holding still isn't a stall)
+        f.settle();
+      }
+      return;
+    }
+    st.setRate(d.rate);
+    // Once a minute, how level it is, to check against a real drive
+    if (now - (S.notedAt || 0) > 60000) { S.notedAt = now; moved('level', by, have); }
   }
+  setInterval(keepLevel, 1000);
 
-  // The car's player, off by less than 2 s: moved within what it has in hand, with no new
-  // stream. Only when three readings in a row agree it's over 0.3 s off (one alone may be a
-  // slow moment on the network), and by their middle one.
-  function nudge(p, by) {
-    S.offs.push(by);
-    if (S.offs.length < 3) return;
-    var o = S.offs.slice().sort(function (a, b) { return a - b; });
-    S.offs.shift();
-    if (o[2] - o[0] > 0.4 || Math.min(Math.abs(o[0]), Math.abs(o[2])) < 0.3 || o[0] * o[2] < 0) return;
-    if (!p.jsm || !p.jsm.steady || !p.jsm.steady.shift(o[1])) return;
-    S.offs = [];
-    p.lastFrame = Date.now() + Math.max(0, -o[1]) * 1000; // (holding still isn't a stall)
-  }
-
-  // A phone or computer following: every second, from the primary's last known place carried
-  // on by the clock. Off by more than 3 s (a stall, a lost connection): it jumps there. Less:
-  // it plays up to 10% faster or slower until it's back within 0.15 s, which nobody notices
-  // (the sound keeps its pitch), rather than jumping every time it drifts.
-  function drift() {
-    var p = P, o = S.last, v = p && p.native && p.ui.video;
-    if (!v || !o || S.role !== 'follower' || p.id !== String(o.ch)) return;
-    if (o.paused || !p.playing || v.paused || v.readyState < 3 || v.seeking) { v.playbackRate = 1; return; }
-    var by = (o.pos || 0) + (Date.now() - o.at) / 1000 + (o.lag || 0) - v.currentTime;
+  // A phone or computer following: a <video> changes speed by itself (up to 10%; the sound
+  // keeps its pitch). Off by more than 3 s (a stall, a lost connection): it jumps there.
+  function drift(p, now) {
+    var v = p.ui.video, f = S.f;
+    if (!v) return;
+    var by = f.by(now, position(p));
+    if (f.last.paused) {
+      if (p.playing) asFollow(function () { togglePlay(p); });
+      if (Math.abs(by) > 1) asFollow(function () { seek(p, f.target(now)); });
+      return;
+    }
+    if (!p.playing) return followStart(p);
+    if (f.still() || v.paused || v.readyState < 3 || v.seeking) { v.playbackRate = 1; return; }
     if (Math.abs(by) > 3) { v.playbackRate = 1; v.currentTime += by; return; }
-    v.playbackRate = Math.abs(by) < 0.15 ? 1 : 1 + Math.max(-0.1, Math.min(0.1, by * 0.1));
+    v.playbackRate = Math.abs(by) < 0.05 ? 1 : 1 + Math.max(-0.1, Math.min(0.1, by * 0.2));
   }
-  setInterval(drift, 1000);
 
   function onSync(d) {
     if (S.role !== 'follower' || d.primary !== S.primary) return look();
-    if (d.device && d.device !== S.device) { S.device = d.device; followBar(); }
-    if (d.playing) return followTo({ ch: d.playing.ch, name: d.playing.name, pos: d.playing.pos, paused: d.playing.paused, at: Date.now(), lag: S.lag });
+    if (d.device && d.device !== S.device) { S.device = d.device; asFollow(followBar); }
+    if (d.playing) return followTo({ ch: d.playing.ch, name: d.playing.name, pos: d.playing.pos, paused: d.playing.paused, waiting: d.playing.waiting, at: S.clock.known() ? S.clock.toLocal(d.now) : Date.now() });
     // The primary closed its player
     if (P) {
       S.quiet = true;
@@ -2396,7 +2441,7 @@
       if (!r.ok || !r.me) return toast('That screen stopped playing.');
       if (!r.me.device) r.me.device = o.device;
       applyRole(r.me);
-      if (r.me.playing) followTo({ ch: r.me.playing.ch, name: r.me.playing.name, pos: r.me.playing.pos, paused: r.me.playing.paused, at: Date.now(), lag: S.lag });
+      if (r.me.playing) followTo({ ch: r.me.playing.ch, name: r.me.playing.name, pos: r.me.playing.pos, paused: r.me.playing.paused, waiting: r.me.playing.waiting, at: Date.now() - S.lag * 1000 });
       setTimeout(look, 4000);
     }).catch(function (e) { toast(e.message); });
   }

@@ -33,6 +33,7 @@ app.get('/healthz', (req, res) => res.send('ok'));
 const BUILD = require('crypto').createHash('sha1')
   .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js')))
   .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'h264.js')))
+  .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'follow.js')))
   .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'h264-worker.js')))
   .update(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html')))
   .digest('hex').slice(0, 12);

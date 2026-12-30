@@ -419,8 +419,8 @@ test('the page build is public and stable, for open pages to notice a new one', 
   // Each script's address changes with the build, so no cache on the way can serve an old one
   const page = await (await fetch(`${srv.base}/`)).text();
   const scripts = [...page.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(scripts, ['jsmpeg.min', 'h264', 'app'].map((n) => `/${n}.js?v=${a.build}`));
-  assert.equal((await fetch(`${srv.base}${scripts[2]}`)).status, 200);
+  assert.deepEqual(scripts, ['jsmpeg.min', 'h264', 'follow', 'app'].map((n) => `/${n}.js?v=${a.build}`));
+  assert.equal((await fetch(`${srv.base}${scripts[3]}`)).status, 200);
 });
 
 test('after a start, the libraries are read ahead with the owner\'s token', async (t) => {

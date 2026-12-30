@@ -146,6 +146,13 @@
   H264Video.prototype.skipToKey = function () {
     for (var i = this.due() - 1; i > 0; i--) if (this.queue[i].key) { this.queue = this.queue.slice(i); return; }
   };
+  // Moved on in the title (Steady.skip): the pictures up to the last keyframe before there
+  // are dropped, not decoded. Returns how many.
+  H264Video.prototype.skipTo = function (pts) {
+    for (var i = this.queue.length - 1; i > 0; i--) if (this.queue[i].key && this.queue[i].pts != null && this.queue[i].pts <= pts) break;
+    if (i > 0) this.queue = this.queue.slice(i);
+    return Math.max(0, i);
+  };
   // How many queued pictures could be decoded now (at the front; the rest wait their turn).
   H264Video.prototype.due = function () {
     var n = 0;
@@ -627,6 +634,9 @@
     this.cRaw = -1; this.cAt = 0; this.cLast = 0; // the device's clock, last seen moving (see now)
     this.lastUpdate = 0;
     this.lowSince = 0; this.refreshedAt = 0;
+    this.rate = 1; // its speed (setRate)
+    this.frozen = false; // standing still, everything kept (freeze)
+    this.alignSince = 0;
     player.steady = this;
     if (player.video) { player.video.steady = true; player.video.maxWait = Infinity; }
     if (out) out.play = function (rate, left, right) { self.schedule(rate, left, right); };
@@ -660,11 +670,11 @@
   Steady.prototype.time = function () {
     if (this.state !== 'playing') return this.film;
     var t = this.now(), s = this.segs;
-    while (s.length > 1 && s[0].at + s[0].dur <= t) s.shift();
+    while (s.length > 1 && s[0].at + s[0].dur / s[0].rate <= t) s.shift();
     if (!s.length) return this.film;
     var x = s[0];
     if (t < x.at) return x.pts;
-    return x.pts + Math.min(t - x.at, x.dur);
+    return x.pts + Math.min((t - x.at) * x.rate, x.dur);
   };
   // Seconds in hand from here (received, not yet heard).
   Steady.prototype.have = function (t) {
@@ -683,7 +693,7 @@
     buf.getChannelData(0).set(left);
     buf.getChannelData(1).set(right);
     // play() comes before the decoder counts this piece, so this is where it starts.
-    var seg = { pts: a.firstPts + a.decodedTime, dur: buf.duration, buf: buf, src: null, at: 0 };
+    var seg = { pts: a.firstPts + a.decodedTime, dur: buf.duration, buf: buf, src: null, at: 0, rate: 1 };
     if (this.film == null) this.film = seg.pts;
     this.segs.push(seg);
     if (this.state === 'playing') this.start(seg, this.next, 0);
@@ -693,10 +703,12 @@
     src.buffer = seg.buf;
     src.connect(out.destination);
     out.gain.gain.value = out.volume;
+    seg.rate = this.rate;
+    if (seg.rate !== 1) src.playbackRate.value = seg.rate;
     src.start(when, offset);
     seg.src = src;
-    seg.at = when - offset;
-    this.next = when + seg.dur - offset;
+    seg.at = when - offset / seg.rate;
+    this.next = when + (seg.dur - offset) / seg.rate;
   };
   Steady.prototype.stopAll = function () {
     this.segs.forEach(function (s) {
@@ -713,18 +725,59 @@
     this.segs.forEach(function (s, i) { self.start(s, self.next, i === 0 ? Math.max(0, film - s.pts) : 0); });
     this.emit('playing');
   };
-  // Moves by a second or two without a new stream, to line up with another screen: ahead by
-  // skipping sound already decoded (the pictures catch up by themselves), back by holding
-  // still that long. False when it can't (not playing, or too little in hand).
+  // ----- lining up with another screen (public/follow.js decides, app.js asks) -----
+  // Really playing: not buffering, and not holding still before it starts (play's hold).
+  Steady.prototype.moving = function () {
+    return this.state === 'playing' && !!this.segs.length && this.now() >= this.segs[0].at;
+  };
+  // Plays a little faster or slower (1 is normal). The pieces playing now and next finish as
+  // they are; the later ones, not started yet, follow on at the new speed without a break.
+  Steady.prototype.setRate = function (rate) {
+    if (rate === this.rate) return;
+    this.rate = rate;
+    if (this.state !== 'playing') return;
+    var soon = this.now() + 0.15, self = this, from = -1;
+    for (var i = 0; i < this.segs.length; i++) if (this.segs[i].src && this.segs[i].at > soon) { from = i; break; }
+    if (from < 0) return;
+    this.next = this.segs[from].at;
+    this.segs.slice(from).forEach(function (s) {
+      try { s.src.stop(); s.src.disconnect(); } catch (e) { /* done */ }
+      self.start(s, self.next, 0);
+    });
+  };
+  // Stands still on the picture showing, everything in hand kept, until thaw.
+  Steady.prototype.freeze = function () {
+    if (this.frozen) return;
+    if (this.state === 'playing') { this.film = this.time(); this.stopAll(); this.state = 'buffering'; this.why = 'freeze'; }
+    this.frozen = true;
+  };
+  Steady.prototype.thaw = function () { this.frozen = false; };
+  // Moves by a few seconds without a new stream: back by holding still that long, ahead by
+  // skipping what's in hand (update decodes the sound up to there without playing it, then
+  // carries on). False when it can't.
   Steady.prototype.shift = function (by) {
-    if (this.state !== 'playing') return false;
-    var t = this.time(), last = this.segs[this.segs.length - 1];
-    if (t == null || !last) return false;
-    if (by > 0 && (last.pts + last.dur < t + by + 0.3 || this.have(t) < by + START)) return false;
+    if (this.state !== 'playing' || this.frozen) return false;
+    var t = this.time();
+    if (t == null || (by > 0 && this.have(t) < by + START)) return false;
     this.stopAll();
-    this.film = t + Math.max(0, by);
-    this.play(Math.max(0, -by));
+    this.film = t;
+    if (by > 0) { this.skip(by); this.state = 'buffering'; this.why = 'skip'; } else this.play(-by);
     return true;
+  };
+  Steady.prototype.skip = function (by) {
+    this.film += by;
+    var v = this.player.video, n = v && v.skipTo ? v.skipTo(this.film) : 0;
+    if (n && this.player.options && this.player.options.onSkipped) this.player.options.onSkipped(n);
+  };
+  // The sound decoded reaches where it's to play from; if not, decodes on towards it, a few
+  // milliseconds at a time.
+  Steady.prototype.reach = function () {
+    var a = this.player.audio, film = this.film, until = performance.now() + 6, s = this.segs;
+    for (;;) {
+      while (s.length && s[0].pts + s[0].dur <= film) s.shift();
+      if (s.length) return true;
+      if (performance.now() > until || !a.decode()) return false;
+    }
   };
   // Stops where it is, keeping what's decoded but not heard.
   Steady.prototype.pause = function () {
@@ -732,6 +785,20 @@
     this.film = this.time();
     this.stopAll();
     this.emit('paused');
+  };
+  // Enough in hand: plays, level with the screen it follows when it follows one
+  // (options.align(film): seconds to skip, or, negative, to hold still first).
+  Steady.prototype.begin = function (wall) {
+    var o = this.player.options, by = (o && o.align && o.align(this.film)) || 0;
+    if (by > 0.05) {
+      this.alignSince = this.alignSince || wall;
+      if (this.have() >= by + START) this.skip(by);
+      else if (wall - this.alignSince < 10) return; // still coming
+      by = 0;
+    }
+    if (!this.reach() && !(this.player.source && this.player.source.completed)) return;
+    this.alignSince = 0;
+    this.play(Math.max(0, -by));
   };
   Steady.prototype.update = function () {
     var p = this.player, a = p.audio, v = p.video, out = p.audioOut, ctx = out && out.context;
@@ -764,7 +831,7 @@
       if (this.film == null) a.decode(); // the first piece: where the stream starts
       if (ctx.state !== 'running' && wall - (this.resumedAt || 0) > 2) { this.resumedAt = wall; ctx.resume().catch(function () {}); }
       var need = this.why === 'dry' ? this.resumeAt : START; // after a pause or wake: carry straight on
-      if (ctx.state === 'running' && this.why !== 'sound' && this.film != null && (this.have() >= need || (p.source && p.source.completed))) this.play();
+      if (!this.frozen && ctx.state === 'running' && this.why !== 'sound' && this.film != null && (this.have() >= need || (p.source && p.source.completed))) this.begin(wall);
     }
     var t = this.time();
     // Less than half the buffer in hand for a minute while data keeps coming: a fresh

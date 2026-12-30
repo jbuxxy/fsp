@@ -71,10 +71,10 @@ function createScreens({ goneMs = GONE_MS, staleMs = STALE_MS, groupStaleMs = GR
   }
 
   // What a screen plays, as another sees it now: pts/pos carried on by the server's clock
-  // (a paused one stays put), behind growing while paused.
+  // (a paused one stays put, and one waiting for data), behind growing while paused.
   function view(p, now = Date.now()) {
     if (!p) return null;
-    const ran = p.paused ? 0 : (now - p.at) / 1000;
+    const ran = p.paused || p.waiting ? 0 : (now - p.at) / 1000;
     const { shownAt, at, ...rest } = p;
     return {
       ...rest,
@@ -211,6 +211,7 @@ function createScreens({ goneMs = GONE_MS, staleMs = STALE_MS, groupStaleMs = GR
           item: p?.item || null, // the app's own description of what it plays, if it gave one
           video: !!p?.video, // on the phone's own video player (a car can't play that kind)
           paused: !!p?.paused,
+          waiting: !!p?.waiting, // playing, but held up (buffering): its place isn't moving
           muted: !!p?.muted,
           listening: s.streams.size > 0, // can take a remote's commands
           adultOpen: !!s.adult,
